@@ -1,0 +1,23 @@
+{
+  "name": "@developmentcats/ai-core",
+  "version": "0.1.0",
+  "description": "Editor-agnostic AI harness for Curser: gateway adapters, permission engine, audit log, redaction.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "check": "tsc --noEmit -p tsconfig.json && node --test",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.0"
+  }
+}

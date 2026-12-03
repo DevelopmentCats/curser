@@ -1,0 +1,12 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: "/packages/ai-core"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    groups:
+      typescript:
+        patterns:
+          - "typescript"
+          - "@types/node"

@@ -1,0 +1,27 @@
+# OS / editor
+.DS_Store
+Thumbs.db
+*.log
+
+# Node
+node_modules/
+dist/
+out/
+*.tsbuildinfo
+coverage/
+.npm/
+.yarn/
+.pnp.*
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+*.pem
+
+# Editors
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+.history/

@@ -1,0 +1,28 @@
+name: Feature request
+description: Propose a change to Curser
+title: "[feature] "
+labels: [enhancement, needs-triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Curser is pre-alpha and deliberately small. Proposals that pull it toward a hosted/account-required model or that copy another product's design will be redirected.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem to solve
+      description: What user need does this address?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed approach
+      description: Keep the harness editor-agnostic; no editor-API imports in packages/ai-core.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Include existing OSS approaches if relevant, and why they do or do not fit.

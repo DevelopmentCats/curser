@@ -1,0 +1,40 @@
+name: Bug report
+description: Something curser does that it should not, or does wrong
+title: "[bug] "
+labels: [bug, needs-triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for filing. Do **not** include secrets, tokens, private prompts, or personal code in this issue.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What did you do, what did you see, what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction
+      description: Minimal steps, provider config shape (no keys), OS, Node version
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - ai-core/gateway
+        - ai-core/permission-engine
+        - ai-core/diff-apply
+        - docs/governance
+        - other
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or errors
+      description: Paste redacted logs only

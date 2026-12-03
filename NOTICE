@@ -1,0 +1,23 @@
+# Notices
+
+## Curser
+
+Copyright (c) 2026 DevelopmentCats and contributors. This file, and all original Curser code and documentation, is licensed under the Apache License, Version 2.0, unless a file states otherwise. The full text is in `LICENSE`.
+
+## Third-party components
+
+No third-party code has been incorporated yet. When dependencies or vendored components are introduced, add them here with:
+
+1. Component name and version
+2. Source and license (SPDX identifier)
+3. Copyright/attribution notice as required by the license
+
+Planned reference points (not yet integrated):
+
+- Code - OSS / Visual Studio Code (MIT, Copyright (c) Microsoft Corporation) — candidate upstream for a patch-overlay fork path. If incorporated, the MIT license text and this notice must be retained.
+- Open VSX Registry — candidate extension gallery endpoint for an editor based on Code - OSS, not the Microsoft Marketplace.
+- Workspace components used by the AI harness: none by default; HTTP, TLS, and model traffic rely on standard Node.js/runtime capabilities.
+
+## Trademarks
+
+"Visual Studio Code", "Microsoft", "GitHub", "Copilot", "Cursor", and "Windsurf" are marks of their respective owners. Curser is independent of those projects and uses those marks only to identify compatibility or provenance. No affiliation or endorsement is implied.
