@@ -2,11 +2,8 @@
   "name": "curser",
   "version": "0.1.0",
   "private": true,
-  "description": "Curser — open-source, self-hostable AI IDE (orchestrated from the packages/ workspace tree).",
+  "description": "Curser — open-source, self-hostable AI IDE (orchestrates package checks and tests).",
   "license": "Apache-2.0",
-  "workspaces": [
-    "packages/*"
-  ],
   "scripts": {
     "check": "npm --prefix packages/ai-core run check && npm --prefix packages/curser-studio run check",
     "test": "npm --prefix packages/ai-core test && npm --prefix packages/curser-studio test",
