@@ -32,7 +32,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: false
       - run: npm --prefix packages/curser-studio run check
   curser-server:
     runs-on: ubuntu-latest
@@ -41,5 +40,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: false
       - run: npm --prefix packages/curser-server run check
