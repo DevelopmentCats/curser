@@ -1,0 +1,46 @@
+name: security
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            packages/ai-core/package-lock.json
+            packages/curser-studio/package-lock.json
+            packages/curser-server/package-lock.json
+
+      - name: Install workspace package dependencies
+        run: |
+          npm ci --no-audit --no-fund --prefix packages/ai-core
+          npm ci --no-audit --no-fund --prefix packages/curser-studio
+          npm ci --no-audit --no-fund --prefix packages/curser-server
+
+      - name: ShellCheck (if available)
+        run: |
+          if command -v shellcheck >/dev/null 2>&1; then
+            shellcheck .github/scripts/*.sh
+          else
+            echo "shellcheck not available; skipping"
+          fi
+
+      - name: Syntax-check scripts
+        run: bash -n .github/scripts/*.sh
+
+      - name: Run security scan
+        run: bash .github/scripts/security-scan.sh
+
+      - name: Studio and server checks
+        run: npm --prefix packages/curser-studio run check && npm --prefix packages/curser-server run check

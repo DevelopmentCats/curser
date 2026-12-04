@@ -1,0 +1,20 @@
+services:
+  curser-server:
+    image: developmentcats/curser-server:local
+    build:
+      context: ..
+      dockerfile: packages/curser-server/Dockerfile
+    ports:
+      - "127.0.0.1:4178:4178"
+    environment:
+      CURSER_BIND: "0.0.0.0"
+      CURSER_SERVER_TOKEN: ${CURSER_SERVER_TOKEN:?set CURSER_SERVER_TOKEN}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4178/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    volumes:
+      - ./workspace:/workspace:ro

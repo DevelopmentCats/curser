@@ -2,7 +2,7 @@
 
 Curser is an open-source, self-hostable AI IDE for people who want a local-first, no-account alternative to hosted AI editors. It is an independent project and is not affiliated with, endorsed by, or connected to Cursor, Anysphere, Microsoft, or GitHub.
 
-**Status: pre-alpha. Nothing here is stable yet.** The repository currently contains only governance docs and an unfinished `packages/ai-core` skeleton — no runnable editor binary yet.
+**Status: pre-alpha. Nothing here is stable yet.** AI harness and terminal/server shells are implemented; the forked editor binding (editor core) is not merged yet.
 
 ## What we are building toward
 
@@ -19,7 +19,19 @@ Curser is an open-source, self-hostable AI IDE for people who want a local-first
 ## Repository layout
 
 ```
-packages/ai-core   Editor-agnostic AI harness (TypeScript, no editor dependencies)
+packages/ai-core        Editor-agnostic AI harness (gateway adapters, permission engine, audit log, redaction, diff/apply)
+packages/curser-studio  Interactive terminal AI IDE shell (provider chat, git status, reviewed edits)
+packages/curser-server  Self-hostable HTTP API server (bearer-authed /api/ask, /api/files, /healthz)
+deploy/                 Compose and Helm deploy examples
+```
+
+## Run the shells
+
+```bash
+npm --prefix packages/ai-core run check
+npm --prefix packages/curser-studio run check
+npm --prefix packages/curser-server run check
+npm run studio   # launches packages/curser-studio/src/main.ts
 ```
 
 ## Contributing

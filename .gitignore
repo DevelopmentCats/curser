@@ -25,3 +25,8 @@ coverage/
 !.vscode/settings.json
 !.vscode/extensions.json
 .history/
+
+# Deploy local overrides / secrets
+values.local.yaml
+deploy/*.local.yaml
+deploy/helm/values.local.yaml

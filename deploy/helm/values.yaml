@@ -1,0 +1,21 @@
+replicaCount: 1
+
+image:
+  repository: developmentcats/curser-server
+  tag: local
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 4178
+
+serverTokenSecretName: curser-server-token
+serverTokenSecretKey: token
+
+config:
+  CURSER_MODEL: example-model
+  CURSER_BASE_URL: https://example.invalid/v1
+  CURSER_PROVIDER: example-provider
+
+workspace:
+  sizeLimit: 256Mi

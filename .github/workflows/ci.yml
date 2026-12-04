@@ -25,3 +25,29 @@ jobs:
         working-directory: packages/ai-core
       - run: npm run check
         working-directory: packages/ai-core
+  curser-studio:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: packages/curser-studio/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        working-directory: packages/curser-studio
+      - run: npm run check
+        working-directory: packages/curser-studio
+  curser-server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: packages/curser-server/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        working-directory: packages/curser-server
+      - run: npm run check
+        working-directory: packages/curser-server
