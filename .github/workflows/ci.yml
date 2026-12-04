@@ -1,0 +1,27 @@
+name: ci
+
+on:
+  push:
+    branches:
+      - chore/**
+      - feat/**
+      - fix/**
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  ai-core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: packages/ai-core/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        working-directory: packages/ai-core
+      - run: npm run check
+        working-directory: packages/ai-core
