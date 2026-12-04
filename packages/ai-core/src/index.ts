@@ -30,3 +30,7 @@ export { OpenAICompatibleProvider } from './providers/openai-compatible.ts';
 export type { FetchLike, OpenAICompatibleConfig } from './providers/openai-compatible.ts';
 export { parseEditBlocks, applyHunks } from './edit.ts';
 export type { EditHunk, ApplyResult, ApplyStatus } from './edit.ts';
+export { AnthropicProvider } from './providers/anthropic.ts';
+export type { AnthropicAdapterConfig } from './providers/anthropic.ts';
+export { OllamaProvider } from './providers/ollama.ts';
+export type { OllamaAdapterConfig } from './providers/ollama.ts';
