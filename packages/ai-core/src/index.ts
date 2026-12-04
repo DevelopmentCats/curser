@@ -26,3 +26,7 @@ export type {
   ProviderAdapter,
   ProviderCapabilities,
 } from './gateway.ts';
+export { OpenAICompatibleProvider } from './providers/openai-compatible.ts';
+export type { FetchLike, OpenAICompatibleConfig } from './providers/openai-compatible.ts';
+export { parseEditBlocks, applyHunks } from './edit.ts';
+export type { EditHunk, ApplyResult, ApplyStatus } from './edit.ts';
