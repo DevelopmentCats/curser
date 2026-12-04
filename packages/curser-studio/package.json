@@ -1,0 +1,17 @@
+{
+  "name": "@developmentcats/curser-studio",
+  "version": "0.1.0",
+  "description": "Curser Studio — interactive terminal AI IDE shell: workspace context, git status, provider chat, redacted output, reviewed @@ SEARCH/REPLACE edits.",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node --experimental-strip-types src/main.ts",
+    "check": "npm run typecheck && node --test",
+    "typecheck": "../ai-core/node_modules/.bin/tsc --noEmit -p tsconfig.json",
+    "test": "node --test"
+  }
+}

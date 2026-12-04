@@ -1,0 +1,66 @@
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Semver version to tag, e.g. 1.2.3 or 1.2.3-rc.1 (no leading v)'
+        required: true
+        type: string
+      channel:
+        description: 'Release channel'
+        required: true
+        type: choice
+        options:
+          - preview
+          - alpha
+          - beta
+          - rc
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ inputs.version }}
+      CHANNEL: ${{ inputs.channel }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch tags
+        run: git fetch --tags --force
+
+      - name: Validate release
+        run: bash .github/scripts/release-validate.sh "${VERSION}"
+
+      - name: Create lightweight git tag (local only, no push)
+        run: |
+          if git rev-parse --verify --quiet "refs/tags/v${VERSION}" >/dev/null; then
+            echo "Tag v${VERSION} already exists; refusing to overwrite"
+            exit 1
+          fi
+          PREV_TAG="$(git describe --tags --match 'v*' --abbrev=0 2>/dev/null || true)"
+          echo "PREV_TAG=${PREV_TAG}" >> "$GITHUB_ENV"
+          git tag "v${VERSION}"
+          echo "Created lightweight local tag v${VERSION} (not pushed anywhere)"
+
+      - name: Release summary
+        run: |
+          echo "Release summary"
+          echo "  version: ${VERSION}"
+          echo "  channel: ${CHANNEL}"
+          echo "  tag:     v${VERSION} (lightweight, local only)"
+          echo "  commit:  $(git rev-parse --short HEAD)"
+          if [ -n "${PREV_TAG:-}" ]; then
+            echo "  previous tag: ${PREV_TAG}"
+            echo "  commits since ${PREV_TAG}:"
+            git log --oneline "${PREV_TAG}..HEAD"
+          else
+            echo "  previous tag: none"
+            echo "  commits in repository:"
+            git log --oneline HEAD
+          fi

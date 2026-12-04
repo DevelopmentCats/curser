@@ -1,0 +1,35 @@
+name: security
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: packages/ai-core/package-lock.json
+
+      - name: Install ai-core dependencies
+        run: npm ci --no-audit --no-fund
+        working-directory: packages/ai-core
+
+      - name: ShellCheck (if available)
+        run: |
+          if command -v shellcheck >/dev/null 2>&1; then
+            shellcheck .github/scripts/*.sh
+          else
+            echo "shellcheck not available; skipping"
+          fi
+
+      - name: Run security scan
+        run: bash .github/scripts/security-scan.sh
