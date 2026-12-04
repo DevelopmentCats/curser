@@ -18,9 +18,13 @@ import {
 } from './editor.ts';
 import {
   UsageError,
+  applyPolicy,
   findProvider,
+  formatPolicy,
   runAsk,
   selectProviderId,
+  verifyProvider,
+  type VerifyFetch,
 } from './provider.ts';
 import {
   ConfigError,
@@ -58,6 +62,9 @@ const HELP_TEXT = [
   '  :apply            Write the pending reviewed edit. Refuses absolute paths,',
   '                    paths escaping the workspace, and .git/.vscode segments.',
   '  :discard          Drop the pending reviewed edit.',
+  '  :verify           Ping the selected provider\'s model endpoint and print the',
+  '                    result. Never prints key material or session state.',
+  '  :policy           Print the effective enterprise policy (no secrets).',
   '  :quit             Exit the session.',
   '',
   'Configuration:',
@@ -77,6 +84,8 @@ const COMMANDS_HELP = [
   '                    form edit blocks until the next : command; shows a diff.',
   '  :apply            Write the pending edit to disk (prints a checkpoint label).',
   '  :discard          Drop the pending edit without writing.',
+  '  :verify           Check provider connectivity (GET model-list endpoint, 4s timeout).',
+  '  :policy           Print the effective enterprise policy.',
   '  :quit             Exit.',
 ].join('\n');
 
@@ -160,7 +169,11 @@ async function run(argv: readonly string[]): Promise<number> {
     console.log(`created default config at ${loaded.path} (Ollama http://127.0.0.1:11434, model llama3.2)`);
   }
 
-  const config: StudioConfig = loaded.config;
+  const application = applyPolicy(loaded.config);
+  const config: StudioConfig = application.config;
+  for (const note of application.notes) {
+    console.log(note);
+  }
   const providerId = selectProviderId(args.providerFlag, process.env, config);
   const provider = findProvider(config, providerId);
   const envName = resolveApiKeyEnvName(provider);
@@ -173,6 +186,8 @@ async function run(argv: readonly string[]): Promise<number> {
   console.log(`curser studio — workspace: ${root}`);
   console.log(`provider: ${provider.id} (${provider.name}) — ${keyState}`);
   console.log(`model: ${config.model}  temperature: ${config.temperature}  maxOutputTokens: ${config.maxOutputTokens}  maxSteps: ${config.maxSteps}`);
+  const effectivePolicy = application.policy;
+  console.log(`policy: ${formatPolicy(effectivePolicy)}`);
   console.log("type ':help' for commands, ':quit' to exit");
 
   let collectingFor: string | null = null;
@@ -273,7 +288,26 @@ async function run(argv: readonly string[]): Promise<number> {
         console.log(`collecting edit blocks for ${argument} — end with the next ':' command`);
         break;
       }
+      case 'verify': {
+        const verifyFetch: VerifyFetch = (url, init) =>
+          globalThis.fetch(url, {
+            method: init.method,
+            headers: { ...init.headers },
+            signal: init.signal ?? null,
+          });
+        const result = await verifyProvider(provider.id, provider, envName, verifyFetch, process.env);
+        console.log(`verify ${provider.id}: ${result.ok ? 'ok' : 'FAILED'} — ${result.detail}`);
+        break;
+      }
+      case 'policy': {
+        console.log(`policy: ${formatPolicy(effectivePolicy)}`);
+        break;
+      }
       case 'apply': {
+        if (!applyPolicy(config, { command: 'apply' }).canApply) {
+          console.log('policy: read-only mode, :apply refused');
+          break;
+        }
         if (review.pending === null) {
           console.log('no pending edit — use :edit first');
           break;

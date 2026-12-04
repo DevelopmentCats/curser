@@ -1,0 +1,67 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-curser-server
+  labels:
+    app: curser-server
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      app: curser-server
+  template:
+    metadata:
+      labels:
+        app: curser-server
+    spec:
+      containers:
+        - name: curser-server
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 4178
+          env:
+            - name: CURSER_BIND
+              value: "0.0.0.0"
+            - name: CURSER_WORKSPACE_ROOT
+              value: /data
+            - name: CURSER_MODEL
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ .Release.Name }}-curser-server-config
+                  key: CURSER_MODEL
+            - name: CURSER_BASE_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ .Release.Name }}-curser-server-config
+                  key: CURSER_BASE_URL
+            - name: CURSER_PROVIDER
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ .Release.Name }}-curser-server-config
+                  key: CURSER_PROVIDER
+            - name: CURSER_SERVER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.serverTokenSecretName }}
+                  key: {{ .Values.serverTokenSecretKey }}
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 4178
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 4178
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          volumeMounts:
+            - name: workspace
+              mountPath: /data
+      volumes:
+        - name: workspace
+          emptyDir:
+            sizeLimit: {{ .Values.workspace.sizeLimit }}

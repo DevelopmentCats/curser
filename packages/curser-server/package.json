@@ -1,0 +1,17 @@
+{
+  "name": "@developmentcats/curser-server",
+  "version": "0.1.0",
+  "description": "Self-hostable HTTP API server for the Curser AI IDE: health, bearer-authed ask/files endpoints, minimal HTML page. Node 22 builtins only.",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node --experimental-strip-types src/main.ts",
+    "check": "npm run typecheck && node --test",
+    "typecheck": "../ai-core/node_modules/.bin/tsc --noEmit -p tsconfig.json",
+    "test": "node --test"
+  }
+}

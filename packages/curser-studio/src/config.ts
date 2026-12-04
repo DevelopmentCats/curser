@@ -10,7 +10,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { redactSecrets } from '../../ai-core/src/redact.ts';
-import type { ProviderId, StudioConfig, StudioConfigProvider } from './types.ts';
+import type { ProviderId, StudioConfig, StudioConfigProvider, StudioPolicy } from './types.ts';
 
 export class ConfigError extends Error {
   constructor(message: string) {
@@ -102,6 +102,7 @@ export function parseConfig(value: unknown): StudioConfig {
     temperature: readFiniteNumber(root, 'temperature', 'temperature'),
     maxOutputTokens: readPositiveInteger(root, 'maxOutputTokens', 'maxOutputTokens'),
     maxSteps: readPositiveInteger(root, 'maxSteps', 'maxSteps'),
+    ...parsePolicyField(root['policy']),
   };
 }
 
@@ -144,6 +145,65 @@ export function readApiKey(envName: string | null, env: NodeJS.ProcessEnv = proc
   return value;
 }
 
+/**
+ * Parses the optional `policy` object. Defaults: readOnly=false,
+ * allowedProviders=null (no restriction), limits absent. Never stores
+ * undefined values; absent fields stay absent on the returned object.
+ */
+function parsePolicyField(value: unknown): { policy?: StudioPolicy } {
+  if (value === undefined || value === null) {
+    return {};
+  }
+  const record = asRecord(value);
+  const readOnlyValue = record['readOnly'];
+  if (readOnlyValue !== undefined && typeof readOnlyValue !== 'boolean') {
+    throw new ConfigError('policy.readOnly must be a boolean');
+  }
+  const readOnly = readOnlyValue === true;
+
+  const allowedValue = record['allowedProviders'];
+  let allowedProviders: readonly string[] | null = null;
+  if (allowedValue !== undefined && allowedValue !== null) {
+    if (!Array.isArray(allowedValue)) {
+      throw new ConfigError('policy.allowedProviders must be an array of provider ids');
+    }
+    const ids: string[] = [];
+    for (const [index, entry] of allowedValue.entries()) {
+      if (typeof entry !== 'string' || entry.trim() === '') {
+        throw new ConfigError(`policy.allowedProviders[${index}] must be a non-empty string`);
+      }
+      const id = entry.trim();
+      requireKnownProviderId(id);
+      if (!ids.includes(id)) {
+        ids.push(id);
+      }
+    }
+    allowedProviders = ids;
+  }
+
+  const maxStepsLimit = readOptionalPositiveInteger(record, 'maxStepsLimit', 'policy.maxStepsLimit');
+  const maxOutputTokensLimit = readOptionalPositiveInteger(record, 'maxOutputTokensLimit', 'policy.maxOutputTokensLimit');
+
+  const policy: StudioPolicy = {
+    readOnly,
+    ...(allowedProviders !== null ? { allowedProviders } : {}),
+    ...(maxStepsLimit !== undefined ? { maxStepsLimit } : {}),
+    ...(maxOutputTokensLimit !== undefined ? { maxOutputTokensLimit } : {}),
+  };
+  return { policy };
+}
+
+function readOptionalPositiveInteger(record: Record<string, unknown>, key: string, field: string): number | undefined {
+  const value = record[key];
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) {
+    throw new ConfigError(`${field} must be a positive integer`);
+  }
+  return value;
+}
+
 function cloneConfig(config: StudioConfig): StudioConfig {
   return {
     providers: config.providers.map(provider => ({ ...provider })),
@@ -151,6 +211,20 @@ function cloneConfig(config: StudioConfig): StudioConfig {
     temperature: config.temperature,
     maxOutputTokens: config.maxOutputTokens,
     maxSteps: config.maxSteps,
+    ...(config.policy !== undefined
+      ? {
+          policy: {
+            ...(config.policy.readOnly !== undefined ? { readOnly: config.policy.readOnly } : {}),
+            ...(config.policy.allowedProviders !== undefined
+              ? { allowedProviders: [...config.policy.allowedProviders] }
+              : {}),
+            ...(config.policy.maxStepsLimit !== undefined ? { maxStepsLimit: config.policy.maxStepsLimit } : {}),
+            ...(config.policy.maxOutputTokensLimit !== undefined
+              ? { maxOutputTokensLimit: config.policy.maxOutputTokensLimit }
+              : {}),
+          },
+        }
+      : {}),
   };
 }
 

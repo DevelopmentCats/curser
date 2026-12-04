@@ -23,12 +23,25 @@ export interface StudioConfigProvider {
   readonly apiKeyEnv: string | null;
 }
 
+export interface StudioPolicy {
+  /** When true, the studio refuses to write edits via :apply. */
+  readonly readOnly?: boolean;
+  /** Restricts provider selection to these ids. Absent or empty means no restriction. */
+  readonly allowedProviders?: readonly string[];
+  /** Upper bound for StudioConfig.maxSteps. */
+  readonly maxStepsLimit?: number;
+  /** Upper bound for StudioConfig.maxOutputTokens. */
+  readonly maxOutputTokensLimit?: number;
+}
+
 export interface StudioConfig {
   readonly providers: readonly StudioConfigProvider[];
   readonly model: string;
   readonly temperature: number;
   readonly maxOutputTokens: number;
   readonly maxSteps: number;
+  /** Optional enterprise policy. Absent means safe defaults (readOnly=false). */
+  readonly policy?: StudioPolicy;
 }
 
 export type ParsedCommand =

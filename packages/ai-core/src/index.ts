@@ -48,3 +48,7 @@ export type { GitChangedFile, GitChangeStatus, StageSummary } from './services/g
 export { AgentRuntime } from './runtime/agent-runtime.ts';
 export type { AgentRuntimeConfig, AgentRunResult, AgentRunStatus } from './runtime/agent-runtime.ts';
 export { defaultToolDefs, validateToolDefinitions, resolveInsideRoots } from './runtime/tools.ts';
+export { RepoMap } from './services/repo-map.ts';
+export type { RepoMapEntry } from './services/repo-map.ts';
+export { McpApprovals } from './services/mcp-approvals.ts';
+export type { McpServerRegistration, McpApprovalSummary, McpAccessKind } from './services/mcp-approvals.ts';

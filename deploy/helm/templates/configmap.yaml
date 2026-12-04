@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-curser-server-config
+  labels:
+    app: curser-server
+data:
+  CURSER_MODEL: {{ .Values.config.CURSER_MODEL | quote }}
+  CURSER_BASE_URL: {{ .Values.config.CURSER_BASE_URL | quote }}
+  CURSER_PROVIDER: {{ .Values.config.CURSER_PROVIDER | quote }}

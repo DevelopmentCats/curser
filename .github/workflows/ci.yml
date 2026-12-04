@@ -25,3 +25,21 @@ jobs:
         working-directory: packages/ai-core
       - run: npm run check
         working-directory: packages/ai-core
+  curser-studio:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: false
+      - run: npm --prefix packages/curser-studio run check
+  curser-server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: false
+      - run: npm --prefix packages/curser-server run check

@@ -31,5 +31,11 @@ jobs:
             echo "shellcheck not available; skipping"
           fi
 
+      - name: Syntax-check scripts
+        run: bash -n .github/scripts/*.sh
+
       - name: Run security scan
         run: bash .github/scripts/security-scan.sh
+
+      - name: Studio and server checks
+        run: npm --prefix packages/curser-studio run check && npm --prefix packages/curser-server run check
