@@ -12,9 +12,6 @@
     "skipLibCheck": true,
     "types": [
       "node"
-    ],
-    "typeRoots": [
-      "../ai-core/node_modules/@types"
     ]
   },
   "include": [

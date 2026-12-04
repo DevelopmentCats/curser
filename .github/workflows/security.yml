@@ -17,11 +17,16 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: packages/ai-core/package-lock.json
+          cache-dependency-path: |
+            packages/ai-core/package-lock.json
+            packages/curser-studio/package-lock.json
+            packages/curser-server/package-lock.json
 
-      - name: Install ai-core dependencies
-        run: npm ci --no-audit --no-fund
-        working-directory: packages/ai-core
+      - name: Install workspace package dependencies
+        run: |
+          npm ci --no-audit --no-fund --prefix packages/ai-core
+          npm ci --no-audit --no-fund --prefix packages/curser-studio
+          npm ci --no-audit --no-fund --prefix packages/curser-server
 
       - name: ShellCheck (if available)
         run: |
