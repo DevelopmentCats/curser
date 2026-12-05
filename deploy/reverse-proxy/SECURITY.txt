@@ -1,0 +1,22 @@
+Curser reverse proxy notes
+
+These example files terminate TLS at the proxy and pass the client's
+Authorization header straight through to curser-server. Keep tokens on
+the client side; the proxy must not log, store, or forward tokens to
+any third party.
+
+Restrict inbound access to operator IP ranges at the firewall or proxy
+when feasible; do not expose the proxy to the open internet unless
+that is intended.
+
+Inside a container the server binds CURSER_BIND=0.0.0.0 so the pod or
+service can reach it. It should only be reachable behind the reverse
+proxy or an internal load balancer. Outside a container, run the
+server on loopback only and reach it through the proxy.
+
+TLS certificates and keys referenced here are placeholders. Replace
+them with real paths and permissions before installing. Do not commit
+private keys.
+
+The health endpoint /healthz is unauthenticated; use it for local
+liveness checks and avoid exposing it externally if possible.

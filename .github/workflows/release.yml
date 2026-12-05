@@ -48,6 +48,20 @@ jobs:
           git tag "v${VERSION}"
           echo "Created lightweight local tag v${VERSION} (not pushed anywhere)"
 
+      - name: Validate and build artifacts
+        run: bash .github/scripts/checksum-release.sh "${VERSION}" "${CHANNEL}"
+
+      - name: Print artifact path and sha256
+        run: |
+          cat /tmp/curser-release-artifacts/SHA256SUMS
+          echo "Artifact path: /tmp/curser-release-artifacts/curser-${VERSION}-${CHANNEL}.tar"
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: curser-release-${{ inputs.version }}
+          path: /tmp/curser-release-artifacts/
+
       - name: Release summary
         run: |
           echo "Release summary"

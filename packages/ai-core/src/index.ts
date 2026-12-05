@@ -52,3 +52,5 @@ export { RepoMap } from './services/repo-map.ts';
 export type { RepoMapEntry } from './services/repo-map.ts';
 export { McpApprovals } from './services/mcp-approvals.ts';
 export type { McpServerRegistration, McpApprovalSummary, McpAccessKind } from './services/mcp-approvals.ts';
+export { LocalEmbeddings } from './services/embeddings.ts';
+export type { CorpusItem, ScoredId } from './services/embeddings.ts';

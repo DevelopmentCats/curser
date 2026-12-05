@@ -19,3 +19,9 @@ config:
 
 workspace:
   sizeLimit: 256Mi
+
+ingress:
+  enabled: false
+  host: example.invalid
+  tlsSecretName: ''
+  annotations: {}

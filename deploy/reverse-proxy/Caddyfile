@@ -1,0 +1,16 @@
+{
+	email ops@example.invalid
+	admin off
+	auto_https off
+}
+
+:443 {
+	tls /etc/ssl/certs/curser-example.crt /etc/ssl/certs/curser-example.key
+	reverse_proxy 127.0.0.1:4178 {
+		# header_up Host {http.request.host}
+	}
+}
+
+:80 {
+	redir https://{host}{uri}
+}
