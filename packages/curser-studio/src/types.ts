@@ -51,6 +51,8 @@ export type ParsedCommand =
   | { readonly kind: 'edit'; readonly relativeFile: string }
   | { readonly kind: 'apply' }
   | { readonly kind: 'discard' }
+  | { readonly kind: 'checkpoint' }
+  | { readonly kind: 'undo'; readonly checkpointId?: string }
   | { readonly kind: 'quit' }
   | { readonly kind: 'unknown'; readonly raw: string };
 

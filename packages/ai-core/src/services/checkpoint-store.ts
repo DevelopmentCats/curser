@@ -234,11 +234,49 @@ export class CheckpointStore {
   }
 
   /**
-   * Lexically resolves a target under the workspace and additionally returns the
-   * realpath when it exists, so callers can compare or constrain it. Read paths
-   * may follow symlinks (contents travel with the workspace); write paths must
-   * stay inside the workspace and may not resolve outside it.
+   * Restores a checkpoint when every checkpointed file currently matches the bytes
+   * recorded in `expectedPostWrite`. Fails closed (CheckpointConflictError) when any
+   * file differs or cannot be read; writes nothing in that case. When no expected
+   * bytes are supplied for a file, plain conflict semantics apply.
    */
+  async rollbackIfUnmodified(
+    id: string,
+    expectedPostWrite: (entry: CheckpointFileEntry) => Buffer | null,
+  ): Promise<RollbackResult> {
+    const { dir, manifest } = await this.readManifest(id);
+    const targets: Array<{ absolute: string; entry: CheckpointFileEntry; real?: string }> = [];
+    for (const entry of manifest.files) {
+      const { lexical, real } = await this.resolveContained(entry.relativePath, 'write');
+      targets.push({ absolute: lexical, entry, real });
+    }
+    for (const target of targets) {
+      const expected = expectedPostWrite(target.entry);
+      if (expected === null) {
+        return this.rollback(id);
+      }
+      const absolute = target.real ?? target.absolute;
+      let current: Buffer | null = null;
+      try {
+        current = await fs.readFile(absolute);
+      } catch (error) {
+        if (!isNotFound(error)) {
+          throw error;
+        }
+      }
+      if (current === null || !current.equals(expected)) {
+        throw new CheckpointConflictError([target.entry.relativePath]);
+      }
+    }
+    const restored: string[] = [];
+    for (const target of targets) {
+      const blob = await fs.readFile(path.join(dir, target.entry.blob));
+      await fs.mkdir(path.dirname(target.absolute), { recursive: true });
+      await this.atomicWrite(target.real ?? target.absolute, blob);
+      restored.push(target.entry.relativePath);
+    }
+    return { id, restored, forced: false };
+  }
+
   private async resolveContained(input: string, mode: 'read' | 'write' = 'read'): Promise<{ lexical: string; real: string }> {
     const absolute = this.resolveUnderWorkspace(input);
     let real = absolute;

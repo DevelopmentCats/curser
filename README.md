@@ -37,6 +37,11 @@ npm run studio -- <workspaceRoot> [--provider ollama|openai|anthropic]
 CURSER_SERVER_TOKEN=<token> npm --prefix packages/curser-server start
 ```
 
+Studio commands include `:checkpoint` (metadata-only list) and `:undo [checkpoint-id]`.
+`:apply` creates a checkpoint of the target file before writing; `:undo` restores the
+pre-apply bytes when the file still matches the bytes the reviewed apply produced. If
+the file was touched after apply, `:undo` fails closed and no files are written.
+
 `:ask` and `:agent` in the Studio resolve `@file:`/`@search:` mentions against the
 workspace before contacting a provider. `@search:` runs the workspace search
 (case-insensitive substring, skipping `node_modules`/`.git`/`.curser`, max 20 matches);

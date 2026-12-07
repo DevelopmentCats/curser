@@ -5,12 +5,10 @@
  * Pure Node 22 builtins + relative imports from @developmentcats/ai-core sources.
  */
 
-import { createHash } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { join, resolve } from 'node:path';
 import {
-  commitEdit,
   gitStatusSummary,
   proposeEdit,
   resolveTargetPath,
@@ -37,6 +35,14 @@ import type { PermissionRequest } from '../../ai-core/src/permission.ts';
 import { PermissionEngine } from '../../ai-core/src/permission.ts';
 import { createAgentSession } from './agent-session.ts';
 import { StudioIDE, StudioProviderAdapter } from './ide.ts';
+import {
+  UndoConflictError,
+  applyWithCheckpoint,
+  expectedPostApplyBytes,
+  formatCheckpointEntry,
+  listCheckpointEntries,
+  undoCheckpoint,
+} from './checkpoints.ts';
 import type { ProviderFlag, StudioConfig } from './types.ts';
 
 const EXIT_OK = 0;
@@ -66,7 +72,15 @@ const HELP_TEXT = [
   '                    lines (until the next : command) and show a diff.',
   '  :apply            Write the pending reviewed edit. Refuses absolute paths,',
   '                    paths escaping the workspace, and .git/.vscode segments.',
+  '                    Creates a checkpoint of the target file first and prints',
+  '                    the checkpoint id with the file path.',
   '  :discard          Drop the pending reviewed edit.',
+  '  :checkpoint       List checkpoints (id, label, createdAt, fileCount,',
+  '                    totalBytes). No checkpoint contents are printed.',
+  '  :undo [id]        Roll back a checkpoint recorded by :apply. With no',
+  '                    argument, rolls back the most recent checkpoint. If',
+  '                    rollback would conflict, no files are written; the',
+  '                    conflicting files are printed for manual inspection.',
   '  :verify           Ping the selected provider\'s model endpoint and print the',
   '                    result. Never prints key material or session state.',
   '  :policy           Print the effective enterprise policy (no secrets).',
@@ -90,8 +104,12 @@ const COMMANDS_HELP = [
   '  :ask <prompt>     Send a prompt; prints elapsed ms and estimated tokens (chars/4).',
   '  :edit <file>      Edit mode: following stdin lines (@@ SEARCH / @@ REPLACE / @@)',
   '                    form edit blocks until the next : command; shows a diff.',
-  '  :apply            Write the pending edit to disk (prints a checkpoint label).',
+  '  :apply            Write the pending edit to disk. Creates a checkpoint first;',
+  '                    prints the checkpoint id with the file path.',
   '  :discard          Drop the pending edit without writing.',
+  '  :checkpoint       List checkpoints (id, label, createdAt, fileCount, totalBytes).',
+  '  :undo [id]        Roll back a checkpoint (default: most recent). Refuses to',
+  '                    overwrite files changed since the checkpoint; prints conflicts.',
   '  :verify           Check provider connectivity (GET model-list endpoint, 4s timeout).',
   '  :policy           Print the effective enterprise policy.',
   '  :agent <task>     Run a bounded agent session (read tools approved, write/exec denied).',
@@ -158,6 +176,17 @@ function printChangedFiles(files: readonly { porcelain: string; status: string; 
   }
 }
 
+function parseUndoArgument(argument: string): { id?: string } | { error: string } {
+  const parts = argument.split(/\s+/).filter(part => part !== '');
+  if (parts.length === 0) {
+    return {};
+  }
+  if (parts.length === 1) {
+    return { id: parts[0] as string };
+  }
+  return { error: 'usage: :undo [checkpoint-id] — at most one checkpoint-id is accepted' };
+}
+
 async function run(argv: readonly string[]): Promise<number> {
   const args = parseArgs(argv);
   if (args.help) {
@@ -203,6 +232,8 @@ async function run(argv: readonly string[]): Promise<number> {
   let collectingFor: string | null = null;
   let collected: string[] = [];
   const review: { pending: EditProposal | null } = { pending: null };
+  // Tracks session-applied checkpoints so :undo restores pre-apply bytes without asking the user to restore them first.
+  const sessionApplied: Array<{ checkpointId: string; expected: ReadonlyMap<string, Buffer>; relativeFile: string }> = [];
 
   const finalizeEdit = (): void => {
     if (collectingFor === null) {
@@ -329,13 +360,71 @@ async function run(argv: readonly string[]): Promise<number> {
           break;
         }
         try {
-          commitEdit(root, review.pending);
-          const checkpoint = createHash('sha256').update(review.pending.proposed, 'utf8').digest('hex').slice(0, 12);
-          console.log(`checkpoint curser-studio:${checkpoint} applied to ${review.pending.relativeFile}`);
+          const pending = review.pending;
+          if (pending === null) {
+            console.log('no pending edit — use :edit first');
+            break;
+          }
+          const result = await applyWithCheckpoint(root, pending);
+          sessionApplied.push({ checkpointId: result.checkpointId, expected: expectedPostApplyBytes(pending), relativeFile: result.relativeFile });
+          console.log(`checkpoint ${result.checkpointId.slice(0, 8)} applied to ${result.relativeFile} (id: ${result.checkpointId})`);
           review.pending = null;
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           console.log(`apply failed: ${redactSecrets(message)}`);
+        }
+        break;
+      }
+      case 'checkpoint': {
+        if (argument !== '') {
+          console.log('usage: :checkpoint');
+          break;
+        }
+        try {
+          const entries = await listCheckpointEntries(root);
+          if (entries.length === 0) {
+            console.log('no checkpoints recorded');
+            break;
+          }
+          for (const entry of entries) {
+            console.log(formatCheckpointEntry(entry));
+          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          console.log(`checkpoint list failed: ${redactSecrets(message)}`);
+        }
+        break;
+      }
+      case 'undo': {
+        const parsed = parseUndoArgument(argument);
+        if ('error' in parsed) {
+          console.log(parsed.error);
+          break;
+        }
+        try {
+          const targetTrack = parsed.id === undefined
+            ? sessionApplied[sessionApplied.length - 1]
+            : sessionApplied.find(entry => entry.checkpointId === parsed.id);
+          const outcome = await undoCheckpoint(root, parsed.id, targetTrack !== undefined ? { expectedPostWrite: targetTrack.expected } : undefined);
+          if (targetTrack !== undefined) {
+            if (parsed.id === undefined) {
+              sessionApplied.pop();
+            } else {
+              const idx = sessionApplied.findIndex(entry => entry.checkpointId === parsed.id);
+              if (idx >= 0) {
+                sessionApplied.splice(idx, 1);
+              }
+            }
+          }
+          console.log(`undone checkpoint ${outcome.checkpointId.slice(0, 8)} (id: ${outcome.checkpointId}) — restored: ${outcome.restored.join(', ')}`);
+        } catch (error) {
+          if (error instanceof UndoConflictError) {
+            console.log(`undo refused — conflicting file(s): ${redactSecrets(error.conflicts.join(', '))} (changed since checkpoint creation); nothing was overwritten`);
+            console.log(`inspect the conflicting file(s) manually — ':undo ${redactSecrets(error.checkpointId)}' will succeed only once the file matches the checkpoint contents`);
+            break;
+          }
+          const message = error instanceof Error ? error.message : String(error);
+          console.log(`undo failed: ${redactSecrets(message)}`);
         }
         break;
       }
