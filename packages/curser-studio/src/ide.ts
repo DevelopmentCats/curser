@@ -9,8 +9,10 @@
 
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   readdirSync,
   statSync,
   writeFileSync,
@@ -94,6 +96,7 @@ export class StudioIDE implements IDE {
 
   async writeFile(path: WorkspacePath, contents: string): Promise<void> {
     const absolute = this.resolveInside(path, true);
+    this.confineWrite(absolute, path);
     mkdirSync(dirname(absolute), { recursive: true });
     writeFileSync(absolute, contents, 'utf8');
   }
@@ -166,6 +169,44 @@ export class StudioIDE implements IDE {
 
   audit(_event: AuditEvent): void {
     this.auditEvents += 1;
+  }
+
+  private confineWrite(absolute: string, path: WorkspacePath): void {
+    const rootReal = realpathSync(this.root);
+    const check = (candidate: string): void => {
+      let real: string;
+      try {
+        real = realpathSync(candidate);
+      } catch {
+        return; // not resolvable yet; lexical containment already enforced by resolveInside
+      }
+      const rel = relative(rootReal, real);
+      if (rel.startsWith('..') || isAbsolute(rel)) {
+        throw new Error(`write escapes the workspace: ${path.relative}`);
+      }
+    };
+    if (path.absolute.trim() === '') {
+      throw new Error('write target must not be empty');
+    }
+    if (existsSync(absolute)) {
+      // Symlinked target inside the workspace is fine; outside is refused.
+      if (lstatSync(absolute).isSymbolicLink()) {
+        check(absolute);
+        return;
+      }
+      check(absolute);
+      return;
+    }
+    // Walk up to the nearest existing ancestor before mkdir creates directories.
+    let cursor = absolute;
+    while (!existsSync(cursor)) {
+      const parent = resolve(cursor, '..');
+      if (parent === cursor) {
+        break;
+      }
+      cursor = parent;
+    }
+    check(cursor);
   }
 
   private resolveInside(path: WorkspacePath, forWrite: boolean): string {

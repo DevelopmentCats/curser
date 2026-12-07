@@ -202,8 +202,12 @@ test('agent session runs tool loop and writes redacted JSONL audit trail', async
       assert.equal(typeof parsed.kind, 'string');
       assert.equal(typeof parsed.timestamp, 'string');
       assert.equal(typeof parsed.summary, 'string');
-      // Line-level structure: exactly the sink envelope keys.
-      assert.deepEqual(Object.keys(parsed).sort(), ['kind', 'summary', 'timestamp']);
+      // Line-level structure: envelope keys, plus `data` when the runtime recorded it.
+      const keys = Object.keys(parsed).sort();
+      assert.ok(keys.join(',') === 'kind,summary,timestamp' || keys.join(',') === 'data,kind,summary,timestamp');
+      if ('data' in parsed) {
+        assert.equal(typeof parsed.data, 'object');
+      }
     }
     // No secret fixture words may appear anywhere in the audit file.
     assert.equal(raw.includes(SECRET_FIXTURE), false);
@@ -264,13 +268,14 @@ test('FileAuditSink writes redacted lines and close() prevents further writes', 
     assert.equal(existsSync(auditPath), false);
 
     const log = new AppendOnlyAuditLog(sink);
-    log.record({ kind: 'model.request', summary: `request with key ${SECRET_FIXTURE}` });
+    log.record({ kind: 'model.request', summary: `request with key ${SECRET_FIXTURE}`, data: { model: 'x', maxSteps: 4 } });
     sink.close();
 
     assert.equal(existsSync(auditPath), true);
     const raw = readFileSync(auditPath, 'utf8');
     assert.equal(raw.includes(SECRET_FIXTURE), false);
     assert.equal(raw.includes('[REDACTED:openai-key]'), true);
+    assert.equal(raw.includes('"data":{"model":"x","maxSteps":4}'), true);
 
     assert.throws(() => sink.write({
       kind: 'error',

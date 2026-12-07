@@ -13,9 +13,9 @@
  * the user explicitly issues `:apply`; `:discard` drops the proposal.
  */
 
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { execFile } from 'node:child_process';
-import { isAbsolute, normalize, resolve, sep } from 'node:path';
+import { isAbsolute, normalize, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import type { ChangedFile } from './types.ts';
 import { redactSecrets } from '../../ai-core/src/redact.ts';
@@ -155,6 +155,38 @@ export function proposeEdit(
 export function commitEdit(workspaceRoot: string, proposal: EditProposal): void {
   // Re-check safety at write time in case the session was built elsewhere.
   const target = resolveTargetPath(workspaceRoot, proposal.relativeFile);
+  // Confine the write: if the existing target (or nearest existing ancestor) is a
+  // symlink out of the workspace, refuse rather than write through it.
+  const rootReal = realpathSync(resolve(workspaceRoot));
+  const checkInside = (candidate: string): boolean => {
+    try {
+      const real = realpathSync(candidate);
+      const rel = relative(rootReal, real);
+      return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+    } catch {
+      // Not resolvable; lexical containment already verified.
+      return true;
+    }
+  };
+  if (existsSync(target)) {
+    if (lstatSync(target).isSymbolicLink() && !checkInside(target)) {
+      throw new Error(`target is a symlink escaping the workspace: ${proposal.relativeFile}`);
+    }
+    if (!checkInside(target)) {
+      throw new Error(`target resolves outside the workspace: ${proposal.relativeFile}`);
+    }
+  } else {
+    // Walk up to the nearest existing ancestor.
+    let cursor = target;
+    while (!existsSync(cursor)) {
+      const parent = resolve(cursor, '..');
+      if (parent === cursor) break;
+      cursor = parent;
+    }
+    if (!checkInside(cursor)) {
+      throw new Error(`nearest existing ancestor resolves outside the workspace: ${proposal.relativeFile}`);
+    }
+  }
   writeFileSync(target, proposal.proposed, 'utf8');
 }
 

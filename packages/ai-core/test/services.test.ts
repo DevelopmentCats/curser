@@ -197,3 +197,32 @@ test('git status rejects roots outside the workspace root', async () => {
     await rmDir(other);
   }
 });
+
+test('checkpoint rollback refuses writes through symlinks escaping the workspace', async () => {
+  const dir = await makeTmpDir();
+  try {
+    const outsideDir = await makeTmpDir();
+    try {
+      const inside = path.join(dir, 'note.txt');
+      await fs.writeFile(inside, 'note\n');
+      const store = new CheckpointStore(dir);
+
+      // Checkpoint a real file inside the workspace.
+      const id = await store.createCheckpoint('snap', ['note.txt']);
+
+      // Replace it with a symlink escaping the workspace.
+      await fs.rm(inside);
+      const outside = path.join(outsideDir, 'outside.txt');
+      await fs.writeFile(outside, 'outside-original\n');
+      await fs.symlink(outside, inside);
+
+      // Rollback must not write through the symlink to the outside target.
+      await assert.rejects(store.rollback(id, { force: true }), /resolves outside the workspace/);
+      assert.equal(await fs.readFile(outside, 'utf8'), 'outside-original\n');
+    } finally {
+      await rmDir(outsideDir);
+    }
+  } finally {
+    await rmDir(dir);
+  }
+});

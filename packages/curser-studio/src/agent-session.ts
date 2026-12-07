@@ -71,6 +71,7 @@ export class FileAuditSink implements AuditSink {
       kind: event.kind,
       timestamp: event.timestamp,
       summary: event.summary,
+      ...(event.data !== undefined ? { data: event.data } : {}),
     });
     writeSync(fd, `${line}\n`);
   }

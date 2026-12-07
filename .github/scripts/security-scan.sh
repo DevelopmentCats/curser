@@ -39,25 +39,20 @@ else
     regex="$2"
     count=0
     ignored=0
-    while IFS= read -r match; do
-      [ -z "$match" ] && continue
-      file_path="${match%%:*}"
-      file_path="${file_path#./}"
-      if ! printf '%s\n' "$TRACKED_FILES" | grep -Fxq -- "$file_path"; then
+    while IFS= read -r file_path; do
+      [ -z "$file_path" ] && continue
+      if [[ "$file_path" == .github/scripts/security-scan.sh ]]; then
         continue
       fi
       if [[ "$file_path" =~ (^|/)(test|tests|__fixtures__|fixtures|mocks)(/|$) ]]; then
         ignored=$((ignored + 1))
         continue
       fi
-      echo "FAIL: committed file $file_path matches pattern class $class_name"
-      count=$((count + 1))
-    done < <(grep -rInIE \
-                --exclude-dir=node_modules \
-                --exclude-dir=.git \
-                --exclude='security-scan.sh' \
-                -e "$regex" \
-                . || true)
+      if grep -InIE -e "$regex" -- "$file_path" >/dev/null; then
+        echo "FAIL: committed file $file_path matches pattern class $class_name"
+        count=$((count + 1))
+      fi
+    done <<< "$TRACKED_FILES"
     if [ "$count" -eq 0 ]; then
       echo "PASS: no committed source files match pattern class $class_name (ignored synthetic test matches: $ignored)"
     else

@@ -7,6 +7,8 @@ services:
     ports:
       - "127.0.0.1:4178:4178"
     environment:
+      # Expose only behind an authenticated TLS terminator (Caddy/nginx examples in
+      # deploy/reverse-proxy). The app speaks plain HTTP; keep the token off the wire.
       CURSER_BIND: "0.0.0.0"
       CURSER_SERVER_TOKEN: ${CURSER_SERVER_TOKEN:?set CURSER_SERVER_TOKEN}
     restart: unless-stopped

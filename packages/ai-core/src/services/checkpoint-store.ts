@@ -93,8 +93,9 @@ export class CheckpointStore {
     try {
       const entries: CheckpointFileEntry[] = [];
       for (let index = 0; index < files.length; index += 1) {
-        const absolute = this.resolveUnderWorkspace(files[index] ?? '');
-        const buffer = await fs.readFile(absolute);
+        const { lexical, real } = await this.resolveContained(files[index] ?? '', 'read');
+        const buffer = await fs.readFile(real);
+        const absolute = lexical;
         const blob = `blob-${index}`;
         await this.atomicWrite(path.join(dir, blob), buffer);
         entries.push({
@@ -118,13 +119,14 @@ export class CheckpointStore {
   async rollback(id: string, options?: { readonly force?: boolean }): Promise<RollbackResult> {
     const { dir, manifest } = await this.readManifest(id);
     const conflicts: string[] = [];
-    const targets: Array<{ absolute: string; entry: CheckpointFileEntry }> = [];
+    const targets: Array<{ absolute: string; entry: CheckpointFileEntry; real?: string }> = [];
     for (const entry of manifest.files) {
-      const absolute = this.resolveUnderWorkspace(entry.relativePath);
-      targets.push({ absolute, entry });
+      const { lexical, real } = await this.resolveContained(entry.relativePath, 'write');
+      const absolute = lexical;
+      targets.push({ absolute, entry, real });
       let current: Buffer | null = null;
       try {
-        current = await fs.readFile(absolute);
+        current = await fs.readFile(targets[targets.length - 1]?.real ?? absolute);
       } catch (error) {
         if (!isNotFound(error)) {
           throw error;
@@ -138,10 +140,22 @@ export class CheckpointStore {
       throw new CheckpointConflictError(conflicts);
     }
     const restored: string[] = [];
-    for (const { absolute, entry } of targets) {
+    for (const target of targets) {
+      const { absolute, entry, real } = target;
       const blob = await fs.readFile(path.join(dir, entry.blob));
+      const writeTarget = real ?? absolute;
+      if (writeTarget !== absolute) {
+        const relViaLexical = path.relative(this.workspaceRoot, writeTarget);
+        const relViaRealRoot = path.relative(await fs.realpath(this.workspaceRoot), writeTarget);
+        const inside =
+          (relViaLexical === '' || (!relViaLexical.startsWith('..') && !path.isAbsolute(relViaLexical))) &&
+          (relViaRealRoot === '' || (!relViaRealRoot.startsWith('..') && !path.isAbsolute(relViaRealRoot)));
+        if (!inside) {
+          throw new Error(`path resolves outside the workspace: ${entry.relativePath}`);
+        }
+      }
       await fs.mkdir(path.dirname(absolute), { recursive: true });
-      await this.atomicWrite(absolute, blob);
+      await this.atomicWrite(writeTarget, blob);
       restored.push(entry.relativePath);
     }
     return { id, restored, forced: conflicts.length > 0 };
@@ -217,6 +231,41 @@ export class CheckpointStore {
       throw new Error(`file is not inside the workspace: ${input}`);
     }
     return absolute;
+  }
+
+  /**
+   * Lexically resolves a target under the workspace and additionally returns the
+   * realpath when it exists, so callers can compare or constrain it. Read paths
+   * may follow symlinks (contents travel with the workspace); write paths must
+   * stay inside the workspace and may not resolve outside it.
+   */
+  private async resolveContained(input: string, mode: 'read' | 'write' = 'read'): Promise<{ lexical: string; real: string }> {
+    const absolute = this.resolveUnderWorkspace(input);
+    let real = absolute;
+    try {
+      real = await fs.realpath(absolute);
+    } catch (error) {
+      if (!isNotFound(error)) {
+        throw error;
+      }
+      // Target does not exist yet; use lexical containment only.
+      return { lexical: absolute, real: absolute };
+    }
+    if (mode === 'write') {
+      // Confine against the *lexical* workspace root for the real target, tolerating a
+      // symlinked workspace root itself (realpath of both sides), so that a symlink
+      // *target* inside the workspace is allowed while one pointing outside is refused.
+      const realRoot = await fs.realpath(this.workspaceRoot);
+      const relViaRealRoot = path.relative(realRoot, real);
+      const relViaLexicalRoot = path.relative(this.workspaceRoot, real);
+      const inside =
+        (relViaRealRoot === '' || (!relViaRealRoot.startsWith('..') && !path.isAbsolute(relViaRealRoot))) &&
+        (relViaLexicalRoot === '' || (!relViaLexicalRoot.startsWith('..') && !path.isAbsolute(relViaLexicalRoot)));
+      if (!inside) {
+        throw new Error(`path resolves outside the workspace: ${input}`);
+      }
+    }
+    return { lexical: absolute, real };
   }
 
   private async atomicWrite(target: string, contents: Buffer): Promise<void> {

@@ -83,7 +83,12 @@ export function parseMentions(raw: string): ParseResult {
     while (valueEnd < raw.length && !isTokenTerminator(raw.charAt(valueEnd))) {
       valueEnd += 1;
     }
-    const value = raw.slice(valueStart, valueEnd);
+    const value = raw.slice(valueStart, valueEnd).trim();
+    if (value === '') {
+      TOKEN_START.lastIndex = valueEnd;
+      spans.push({ start: match.index, end: valueEnd });
+      continue;
+    }
     if (kind === 'file') {
       mentions.push({ kind: 'file', target: value });
     } else {
@@ -140,7 +145,12 @@ function truncateToBytes(content: string, maxBytes: number): { text: string; tru
   if (buffer.length <= maxBytes) {
     return { text: content, truncated: false };
   }
-  const text = buffer.subarray(0, maxBytes).toString('utf8');
+  let boundary = maxBytes;
+  // Back off to a UTF-8 code-point boundary so mojibake is never emitted.
+  while (boundary > 0 && ((buffer[boundary] ?? 0) & 0xc0) === 0x80) {
+    boundary -= 1;
+  }
+  const text = buffer.subarray(0, boundary).toString('utf8');
   return { text: `${text}… [truncated]`, truncated: true };
 }
 
@@ -191,6 +201,9 @@ export async function collectContext(
 
   for (const mention of mentions) {
     if (mention.kind === 'search') {
+      if (mention.query.trim() === '') {
+        continue;
+      }
       if (searchText === undefined) {
         searchNotes.push(
           `Search request: ${mention.query} (user expects workspace search context in prompt)`,

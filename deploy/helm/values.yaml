@@ -13,9 +13,9 @@ serverTokenSecretName: curser-server-token
 serverTokenSecretKey: token
 
 config:
-  CURSER_MODEL: example-model
-  CURSER_BASE_URL: https://example.invalid/v1
-  CURSER_PROVIDER: example-provider
+  CURSER_MODEL: llama3.2
+  CURSER_BASE_URL: http://127.0.0.1:11434
+  CURSER_PROVIDER: ollama
 
 workspace:
   sizeLimit: 256Mi

@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -126,4 +128,25 @@ test('StudioIDE activeDocument returns null', async () => {
     const ide = new StudioIDE(root);
     assert.equal(await ide.activeDocument(), null);
   });
+});
+
+test('StudioIDE writeFile refuses a symlink target outside the workspace', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'curser-studio-ide-link-'));
+  const outsideDir = mkdtempSync(join(tmpdir(), 'curser-studio-ide-out-'));
+  try {
+    const target = join(root, 'link.txt');
+    const outside = join(outsideDir, 'outside.txt');
+    writeFileSync(outside, 'outside\n', 'utf8');
+    symlinkSync(outside, target);
+
+    const ide = new StudioIDE(root);
+    await assert.rejects(
+      ide.writeFile({ absolute: target, relative: 'link.txt' }, 'hello'),
+      /escapes the workspace/,
+    );
+    assert.equal(readFileSync(outside, 'utf8'), 'outside\n');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(outsideDir, { recursive: true, force: true });
+  }
 });

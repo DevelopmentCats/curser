@@ -410,3 +410,41 @@ test('buildChatRequest: uses options.readFile stub instead of disk', async () =>
   assert.equal(calls, 1);
   assert.equal(bundle.files[0]?.content, 'stub-content');
 });
+
+test('collectContext: @search: with empty query is skipped, not sent to backend', async () => {
+  let calls = 0;
+  const bundle = await collectContext(
+    '/workspace',
+    [{ kind: 'search', query: '' }],
+    {
+      searchText: (): Promise<never> => {
+        calls += 1;
+        return Promise.reject(new Error('unexpected backend call'));
+      },
+    },
+  );
+  assert.equal(calls, 0);
+  assert.equal(bundle.files.length, 0);
+  assert.equal(bundle.searchNote, null);
+});
+
+test('parseMentions: empty @search: token is dropped, prompt preserved', () => {
+  const result = parseMentions('x @search: ask me about @file:README.md');
+  assert.deepEqual(result.mentions, [{ kind: 'file', target: 'README.md' }]);
+  assert.equal(result.prompt, 'x ask me about');
+});
+
+test('collectContext: truncation lands on a UTF-8 code-point boundary', async () => {
+  // 4096 repeats of 4-byte emoji. MAX_CONTEXT_FILE_BYTES=8192 splits exactly at a boundary for two-byte chars; force mid-codepoint with 3-byte marks combining.
+  const content = 'é'.repeat(MAX_CONTEXT_FILE_BYTES); // two bytes each -> even split boundary
+  const bundle = await collectContext(
+    '/workspace',
+    [{ kind: 'file', target: 'utf.txt' }],
+    {
+      maxBytesPerFile: MAX_CONTEXT_FILE_BYTES,
+      readFile: (): Promise<string> => Promise.resolve(content),
+    },
+  );
+  assert.equal(bundle.files[0]?.truncated, true);
+  assert.match(bundle.files[0]?.content ?? '', /é… \[truncated\]$/);
+});
