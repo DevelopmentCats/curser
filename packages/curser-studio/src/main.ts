@@ -8,7 +8,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
 import { createInterface } from 'node:readline';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import {
   commitEdit,
   gitStatusSummary,
@@ -32,6 +32,10 @@ import {
   resolveApiKeyEnvName,
 } from './config.ts';
 import { redactSecrets } from '../../ai-core/src/redact.ts';
+import type { PermissionRequest } from '../../ai-core/src/permission.ts';
+import { PermissionEngine } from '../../ai-core/src/permission.ts';
+import { createAgentSession } from './agent-session.ts';
+import { StudioIDE, StudioProviderAdapter } from './ide.ts';
 import type { ProviderFlag, StudioConfig } from './types.ts';
 
 const EXIT_OK = 0;
@@ -65,6 +69,9 @@ const HELP_TEXT = [
   '  :verify           Ping the selected provider\'s model endpoint and print the',
   '                    result. Never prints key material or session state.',
   '  :policy           Print the effective enterprise policy (no secrets).',
+  '  :agent <task>     Run a bounded agent session against the selected provider.',
+  '                    Audit goes to <workspaceRoot>/.curser/audit.jsonl.',
+  '                    Non-interactive: read tools approved, write/execute denied.',
   '  :quit             Exit the session.',
   '',
   'Configuration:',
@@ -86,6 +93,7 @@ const COMMANDS_HELP = [
   '  :discard          Drop the pending edit without writing.',
   '  :verify           Check provider connectivity (GET model-list endpoint, 4s timeout).',
   '  :policy           Print the effective enterprise policy.',
+  '  :agent <task>     Run a bounded agent session (read tools approved, write/exec denied).',
   '  :quit             Exit.',
 ].join('\n');
 
@@ -330,6 +338,37 @@ async function run(argv: readonly string[]): Promise<number> {
         }
         console.log(`discarded pending edit for ${review.pending.relativeFile}`);
         review.pending = null;
+        break;
+      }
+      case 'agent': {
+        if (argument === '') {
+          console.log('usage: :agent <task>');
+          break;
+        }
+        console.log('agent: write/exec approvals denied (non-interactive v0.1)');
+        try {
+          const ide = new StudioIDE(root);
+          const session = createAgentSession({
+            ide,
+            permissions: new PermissionEngine(),
+            provider: new StudioProviderAdapter(provider, envName),
+            model: config.model,
+            maxOutputTokens: config.maxOutputTokens,
+            temperature: config.temperature,
+            maxSteps: Math.max(1, config.maxSteps),
+            stepTokenLimit: 100_000,
+            stepTimeLimitMs: 60_000,
+            auditPath: join(root, '.curser', 'audit.jsonl'),
+            approver: (req: PermissionRequest) => req.tool === 'read',
+          });
+          const result = await session.run(argument);
+          console.log(`agent: status=${result.status} steps=${result.steps} toolCalls=${result.toolCalls}`);
+          console.log(result.finalText);
+          console.log(`audit: ${result.auditPath}`);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          console.log(`agent failed: ${redactSecrets(message)}`);
+        }
         break;
       }
       case 'quit':
