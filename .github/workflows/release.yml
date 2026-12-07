@@ -17,6 +17,9 @@ on:
           - beta
           - rc
 
+# NOTE: this workflow creates a local tag and uploads workflow artifacts only.
+# It never pushes a tag or opens a release; the owner does that manually once
+# they have reviewed the SHA256SUMS artifact.
 permissions:
   contents: read
 

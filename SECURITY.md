@@ -22,7 +22,9 @@ Curser is a pre-alpha open-source AI IDE project. Security issues that are in sc
 - Secret or credential leakage into logs, context, network calls, or files (redaction failures in `packages/ai-core`)
 - Path traversal or symlink escape when writing files
 - Supply-chain risks: compromised dependencies or build scripts
+- Symlink escape when writing files (checkpoint rollback, IDE writeFile, reviewed `:apply`) — writes confined to the workspace via realpath containment
 - Vulnerabilities in the self-hostable/server deployment surface
+- Audit evidence integrity: the per-run `.curser/audit.jsonl` is a local, append-style log of redacted decisions and tool calls; it is not a tamper-evident chain. Treat it as operational telemetry, not as legal proof of authorization.
 
 Out of scope (for now): social engineering, physical security, third-party model provider vulnerabilities (report those to the provider), and denial-of-service against external APIs you operate yourself.
 
