@@ -31,6 +31,7 @@ import {
   loadConfig,
   resolveApiKeyEnvName,
 } from './config.ts';
+import { buildChatRequest } from './context.ts';
 import { redactSecrets } from '../../ai-core/src/redact.ts';
 import type { PermissionRequest } from '../../ai-core/src/permission.ts';
 import { PermissionEngine } from '../../ai-core/src/permission.ts';
@@ -265,7 +266,11 @@ async function run(argv: readonly string[]): Promise<number> {
           break;
         }
         try {
-          const result = await runAsk({ prompt: argument, config, provider });
+          const { finalPrompt, bundle } = await buildChatRequest(argument, root);
+          if (bundle.files.length > 0) {
+            console.log(`context: ${bundle.files.length} file(s) in scope`);
+          }
+          const result = await runAsk({ prompt: finalPrompt, config, provider });
           console.log(`provider=${result.providerId} model=${result.model} elapsed=${result.elapsedMs}ms estimatedTokens=${result.estimatedTokens} (chars/4)`);
           console.log(result.text);
         } catch (error) {
