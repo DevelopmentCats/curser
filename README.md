@@ -2,7 +2,7 @@
 
 Curser is an open-source, self-hostable AI IDE for people who want a local-first, no-account alternative to hosted AI editors. It is an independent project and is not affiliated with, endorsed by, or connected to Cursor, Anysphere, Microsoft, or GitHub.
 
-**Status: pre-alpha. Nothing here is stable yet.** AI harness and terminal/server shells are implemented; the forked editor binding (editor core) is not merged yet.
+**Status: pre-alpha. Nothing here is stable yet.** AI harness and terminal/server shells are implemented and CI-green; the forked-editor binding (editor core) is not merged yet. No releases, tags, or packages are published; GitHub Actions produce only artifacts and summaries.
 
 ## What we are building toward
 
@@ -31,8 +31,18 @@ deploy/                 Compose and Helm deploy examples
 npm --prefix packages/ai-core run check
 npm --prefix packages/curser-studio run check
 npm --prefix packages/curser-server run check
-npm run studio   # launches packages/curser-studio/src/main.ts
+# Studio:
+npm run studio -- <workspaceRoot> [--provider ollama|openai|anthropic]
+# Server:
+CURSER_SERVER_TOKEN=<token> npm --prefix packages/curser-server start
 ```
+
+`:ask` and `:agent` in the Studio resolve `@file:`/`@search:` mentions against the
+workspace before contacting a provider. `@search:` runs the workspace search
+(case-insensitive substring, skipping `node_modules`/`.git`/`.curser`, max 20 matches);
+matched files are included as capped, redacted context blocks. `@search:` therefore
+injects **redacted workspace content into prompts** — read SECURITY.md before pointing
+the assistant at sensitive trees.
 
 ## Contributing
 
