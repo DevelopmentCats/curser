@@ -1,0 +1,217 @@
+/**
+ * Workspace context collection for Curser Studio prompts.
+ *
+ * Parses `@file:` / `@search:` mentions out of raw prompts, validates the
+ * referenced relative paths, reads file contents (capped and redacted), and
+ * renders a provider-ready prompt with a context block. No actual workspace
+ * search is performed for `@search:` — it is carried as plain text.
+ */
+
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { redactSecrets } from '../../ai-core/src/redact.ts';
+
+export interface FileMention {
+  readonly kind: 'file';
+  readonly target: string;
+}
+
+export interface SearchMention {
+  readonly kind: 'search';
+  readonly query: string;
+}
+
+export type Mention = FileMention | SearchMention;
+
+export interface ParseResult {
+  readonly prompt: string;
+  readonly mentions: readonly Mention[];
+}
+
+export interface ContextBundle {
+  readonly files: readonly { path: string; content: string; truncated: boolean }[];
+  readonly searchNote: string | null;
+}
+
+export interface CollectContextOptions {
+  readonly readFile?: (absPath: string) => Promise<string>;
+  readonly maxBytesPerFile?: number;
+}
+
+export const MAX_CONTEXT_FILE_BYTES = 8192;
+
+const TOKEN_START = /@(file|search):/g;
+const WHITESPACE = /\s/;
+
+function isTokenTerminator(ch: string): boolean {
+  return ch === '@' || WHITESPACE.test(ch);
+}
+
+/**
+ * Consumes `@file:<path>` and `@search:<query>` tokens from `raw`. Token
+ * values extend until the next whitespace character, the next `@`, or the end
+ * of the string. An unterminated token at end-of-input absorbs everything
+ * after the colon as its target/query. Remaining text is whitespace-normalized
+ * (runs of whitespace collapse to single spaces, result is trimmed). When no
+ * mentions are present the prompt is returned unchanged.
+ */
+export function parseMentions(raw: string): ParseResult {
+  const mentions: Mention[] = [];
+  const spans: Array<{ start: number; end: number }> = [];
+
+  TOKEN_START.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = TOKEN_START.exec(raw)) !== null) {
+    const kind = match[1];
+    const valueStart = match.index + match[0].length;
+    let valueEnd = valueStart;
+    while (valueEnd < raw.length && !isTokenTerminator(raw.charAt(valueEnd))) {
+      valueEnd += 1;
+    }
+    const value = raw.slice(valueStart, valueEnd);
+    if (kind === 'file') {
+      mentions.push({ kind: 'file', target: value });
+    } else {
+      mentions.push({ kind: 'search', query: value });
+    }
+    spans.push({ start: match.index, end: valueEnd });
+    TOKEN_START.lastIndex = valueEnd;
+  }
+
+  if (mentions.length === 0) {
+    return { prompt: raw, mentions: [] };
+  }
+
+  let remainder = '';
+  let cursor = 0;
+  for (const span of spans) {
+    remainder += `${raw.slice(cursor, span.start)} `;
+    cursor = span.end;
+  }
+  remainder += raw.slice(cursor);
+  const prompt = remainder.split(/\s+/).filter(Boolean).join(' ');
+  return { prompt, mentions };
+}
+
+/**
+ * Validates that `candidate` is a relative posix-style path that stays inside
+ * the workspace: non-empty, no leading separator or drive letter, and no `.`,
+ * `..`, empty, `.git` or `.vscode` segments.
+ */
+function isValidRelativePath(candidate: string): boolean {
+  if (candidate === '') {
+    return false;
+  }
+  if (candidate.startsWith('/') || candidate.startsWith('\\')) {
+    return false;
+  }
+  if (/^[A-Za-z]:/.test(candidate)) {
+    return false;
+  }
+  const segments = candidate.split('/');
+  for (const segment of segments) {
+    if (segment === '' || segment === '.' || segment === '..') {
+      return false;
+    }
+    if (segment === '.git' || segment === '.vscode') {
+      return false;
+    }
+  }
+  return true;
+}
+
+function truncateToBytes(content: string, maxBytes: number): { text: string; truncated: boolean } {
+  const buffer = Buffer.from(content, 'utf8');
+  if (buffer.length <= maxBytes) {
+    return { text: content, truncated: false };
+  }
+  const text = buffer.subarray(0, maxBytes).toString('utf8');
+  return { text: `${text}… [truncated]`, truncated: true };
+}
+
+/**
+ * Builds a ContextBundle for the given mentions. `@file` mentions are read
+ * (via `options.readFile` or `fs/promises.readFile`), capped to
+ * `options.maxBytesPerFile` (default MAX_CONTEXT_FILE_BYTES) and redacted.
+ * Paths that are invalid, missing or unreadable are skipped silently.
+ * `@search` mentions are carried as a plain-text search note; no search is
+ * performed.
+ */
+export async function collectContext(
+  workspaceRoot: string,
+  mentions: readonly Mention[],
+  options?: CollectContextOptions,
+): Promise<ContextBundle> {
+  const reader =
+    options?.readFile ?? ((absPath: string): Promise<string> => readFile(absPath, 'utf8'));
+  const maxBytes = options?.maxBytesPerFile ?? MAX_CONTEXT_FILE_BYTES;
+
+  const files: { path: string; content: string; truncated: boolean }[] = [];
+  const searchNotes: string[] = [];
+
+  for (const mention of mentions) {
+    if (mention.kind === 'search') {
+      searchNotes.push(
+        `Search request: ${mention.query} (user expects workspace search context in prompt)`,
+      );
+      continue;
+    }
+    const relativePath = mention.target;
+    if (!isValidRelativePath(relativePath)) {
+      continue;
+    }
+    let content: string;
+    try {
+      content = await reader(join(workspaceRoot, relativePath));
+    } catch {
+      continue;
+    }
+    const { text, truncated } = truncateToBytes(content, maxBytes);
+    files.push({ path: relativePath, content: redactSecrets(text), truncated });
+  }
+
+  const searchNote = searchNotes.length > 0 ? searchNotes.join('\n') : null;
+  return { files, searchNote };
+}
+
+/**
+ * Renders the context block for a bundle: one `--- context: <path> ---`
+ * section per file plus the search note when present. Returns an empty
+ * string for an empty bundle. Content is assumed to be already redacted.
+ */
+export function renderContextBlock(bundle: ContextBundle): string {
+  const blocks: string[] = [];
+  for (const file of bundle.files) {
+    blocks.push(`--- context: ${file.path} ---\n${file.content}\n--- end context: ${file.path} ---`);
+  }
+  if (bundle.searchNote !== null) {
+    blocks.push(bundle.searchNote);
+  }
+  return blocks.join('\n');
+}
+
+/**
+ * Combines the rendered context block with the prompt remaining after mention
+ * tokens are stripped. Accepts the raw prompt (mention syntax allowed).
+ */
+export function formatAskWithContext(rawPrompt: string, bundle: ContextBundle): string {
+  const cleaned = parseMentions(rawPrompt).prompt;
+  return [renderContextBlock(bundle), cleaned].filter(Boolean).join('\n\n');
+}
+
+/**
+ * Parses mentions from `rawPrompt`, collects the referenced context under
+ * `workspaceRoot`, and returns the provider-ready prompt together with the
+ * bundle it was built from. When the prompt consisted only of mentions, the
+ * context block alone is returned as `finalPrompt`.
+ */
+export async function buildChatRequest(
+  rawPrompt: string,
+  workspaceRoot: string,
+  options?: CollectContextOptions,
+): Promise<{ finalPrompt: string; bundle: ContextBundle }> {
+  const parsed = parseMentions(rawPrompt);
+  const bundle = await collectContext(workspaceRoot, parsed.mentions, options);
+  const finalPrompt = [renderContextBlock(bundle), parsed.prompt].filter(Boolean).join('\n\n');
+  return { finalPrompt, bundle };
+}

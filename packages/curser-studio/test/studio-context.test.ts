@@ -1,0 +1,231 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  MAX_CONTEXT_FILE_BYTES,
+  buildChatRequest,
+  collectContext,
+  formatAskWithContext,
+  parseMentions,
+  renderContextBlock,
+} from '../src/context.ts';
+
+function withTempWorkspaceAsync(fn: (root: string) => Promise<void>): Promise<void> {
+  const root = mkdtempSync(join(tmpdir(), 'curser-studio-'));
+  return fn(root).finally(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+}
+
+test('parseMentions: multiple mentions in order, remainder whitespace-normalized', () => {
+  const result = parseMentions('fix @file:src/a.ts and @search:login flow in @file:src/b.ts please');
+  assert.deepEqual(result.mentions, [
+    { kind: 'file', target: 'src/a.ts' },
+    { kind: 'search', query: 'login' },
+    { kind: 'file', target: 'src/b.ts' },
+  ]);
+  assert.equal(result.prompt, 'fix and flow in please');
+});
+
+test('parseMentions: mixed file and search mentions', () => {
+  const result = parseMentions('@search:auth middleware what is this?');
+  assert.deepEqual(result.mentions, [{ kind: 'search', query: 'auth' }]);
+  assert.equal(result.prompt, 'middleware what is this?');
+});
+
+test('parseMentions: no mentions leaves prompt unchanged', () => {
+  const raw = 'hello   world\n\n  spaced   out  ';
+  const result = parseMentions(raw);
+  assert.equal(result.prompt, raw);
+  assert.deepEqual(result.mentions, []);
+});
+
+test('parseMentions: trailing unterminated @file: absorbs rest of string', () => {
+  const result = parseMentions('look at @file:src/trailing.ts');
+  assert.deepEqual(result.mentions, [{ kind: 'file', target: 'src/trailing.ts' }]);
+  assert.equal(result.prompt, 'look at');
+});
+
+test('parseMentions: search query stops at whitespace', () => {
+  const result = parseMentions('please @search:everything after colon');
+  assert.deepEqual(result.mentions, [{ kind: 'search', query: 'everything' }]);
+  assert.equal(result.prompt, 'please after colon');
+});
+
+test('parseMentions: token immediately followed by another token', () => {
+  const result = parseMentions('@file:a.ts@search:b query');
+  assert.deepEqual(result.mentions, [
+    { kind: 'file', target: 'a.ts' },
+    { kind: 'search', query: 'b' },
+  ]);
+  assert.equal(result.prompt, 'query');
+});
+
+test('collectContext: rejects traversal and .git/.vscode paths', async () => {
+  const bundle = await collectContext(
+    '/workspace',
+    [
+      { kind: 'file', target: '../escape.ts' },
+      { kind: 'file', target: 'src/../../escape.ts' },
+      { kind: 'file', target: '.git/config' },
+      { kind: 'file', target: 'pkg/.vscode/settings.json' },
+      { kind: 'file', target: '/absolute.ts' },
+      { kind: 'file', target: 'src/ok.ts' },
+    ],
+    {
+      readFile: (absPath: string): Promise<string> => {
+        if (absPath.endsWith('src/ok.ts')) {
+          return Promise.resolve('ok-content');
+        }
+        return Promise.reject(new Error(`unexpected read: ${absPath}`));
+      },
+    },
+  );
+  assert.deepEqual(
+    bundle.files.map(f => f.path),
+    ['src/ok.ts'],
+  );
+  assert.equal(bundle.files[0]?.content, 'ok-content');
+  assert.equal(bundle.searchNote, null);
+});
+
+test('collectContext: missing file is skipped, not thrown', async () => {
+  const bundle = await collectContext(
+    '/workspace',
+    [
+      { kind: 'file', target: 'missing.ts' },
+      { kind: 'file', target: 'present.ts' },
+    ],
+    {
+      readFile: (absPath: string): Promise<string> => {
+        if (absPath.endsWith('present.ts')) {
+          return Promise.resolve('present');
+        }
+        return Promise.reject(new Error('ENOENT'));
+      },
+    },
+  );
+  assert.deepEqual(
+    bundle.files.map(f => f.path),
+    ['present.ts'],
+  );
+});
+
+test('collectContext: large file is truncated with marker', async () => {
+  const big = 'x'.repeat(MAX_CONTEXT_FILE_BYTES + 100);
+  const bundle = await collectContext(
+    '/workspace',
+    [{ kind: 'file', target: 'big.txt' }],
+    { readFile: (): Promise<string> => Promise.resolve(big) },
+  );
+  const file = bundle.files[0];
+  assert.ok(file);
+  assert.equal(file.truncated, true);
+  assert.ok(file.content.endsWith('… [truncated]'));
+  assert.ok(Buffer.byteLength(file.content, 'utf8') <= MAX_CONTEXT_FILE_BYTES + Buffer.byteLength('… [truncated]', 'utf8'));
+});
+
+test('collectContext: secrets are redacted in file content', async () => {
+  const secret = 'sk-abcdefghijklmnopqrstuvwxyz123456';
+  const bundle = await collectContext(
+    '/workspace',
+    [{ kind: 'file', target: 'keys.txt' }],
+    { readFile: (): Promise<string> => Promise.resolve(`token: ${secret}`) },
+  );
+  const file = bundle.files[0];
+  assert.ok(file);
+  assert.ok(!file.content.includes(secret));
+  assert.ok(file.content.includes('[REDACTED:openai-key]'));
+});
+
+test('collectContext: search mention produces a search note, no files', async () => {
+  const bundle = await collectContext(
+    '/workspace',
+    [{ kind: 'search', query: 'login' }],
+    { readFile: (): Promise<string> => Promise.reject(new Error('should not be called')) },
+  );
+  assert.equal(bundle.files.length, 0);
+  assert.equal(
+    bundle.searchNote,
+    'Search request: login (user expects workspace search context in prompt)',
+  );
+});
+
+test('renderContextBlock: empty bundle renders empty string', () => {
+  assert.equal(renderContextBlock({ files: [], searchNote: null }), '');
+});
+
+test('renderContextBlock: renders file blocks and search note', () => {
+  const rendered = renderContextBlock({
+    files: [{ path: 'a.ts', content: 'const a = 1;', truncated: false }],
+    searchNote: 'Search request: a (user expects workspace search context in prompt)',
+  });
+  assert.ok(rendered.includes('--- context: a.ts ---\nconst a = 1;\n--- end context: a.ts ---'));
+  assert.ok(rendered.includes('Search request: a (user expects workspace search context in prompt)'));
+});
+
+test('formatAskWithContext: joins context block and cleaned prompt', () => {
+  const bundle = {
+    files: [{ path: 'a.ts', content: 'body', truncated: false }],
+    searchNote: null,
+  };
+  const out = formatAskWithContext('explain @file:a.ts this', bundle);
+  assert.ok(out.startsWith('--- context: a.ts ---\nbody\n--- end context: a.ts ---\n\n'));
+  assert.ok(out.endsWith('explain this'));
+});
+
+test('buildChatRequest: finalPrompt has context block then cleaned prompt; bundle reports files', async () => {
+  await withTempWorkspaceAsync(async root => {
+    mkdirSync(join(root, 'src'), { recursive: true });
+    writeFileSync(join(root, 'src', 'a.ts'), 'const secret = "sk-abcdefghijklmnopqrstuvwxyz123456";\n', 'utf8');
+    const { finalPrompt, bundle } = await buildChatRequest(
+      'what does @file:src/a.ts do?',
+      root,
+    );
+    assert.deepEqual(bundle.files.map(f => f.path), ['src/a.ts']);
+    assert.ok(bundle.files[0]?.content.includes('[REDACTED:openai-key]'));
+    const contextIndex = finalPrompt.indexOf('--- context: src/a.ts ---');
+    const promptIndex = finalPrompt.indexOf('what does do?');
+    assert.ok(contextIndex !== -1);
+    assert.ok(promptIndex !== -1);
+    assert.ok(contextIndex < promptIndex);
+    assert.ok(finalPrompt.includes('\n\n'));
+  });
+});
+
+test('buildChatRequest: prompt of only mentions still yields context block', async () => {
+  await withTempWorkspaceAsync(async root => {
+    writeFileSync(join(root, 'only.txt'), 'only-content', 'utf8');
+    const { finalPrompt, bundle } = await buildChatRequest('@file:only.txt', root);
+    assert.deepEqual(bundle.files.map(f => f.path), ['only.txt']);
+    assert.equal(
+      finalPrompt,
+      '--- context: only.txt ---\nonly-content\n--- end context: only.txt ---',
+    );
+  });
+});
+
+test('buildChatRequest: search-only prompt carries search note', async () => {
+  const { finalPrompt, bundle } = await buildChatRequest('@search:needle', '/workspace', {
+    readFile: (): Promise<string> => Promise.reject(new Error('should not be called')),
+  });
+  assert.equal(
+    bundle.searchNote,
+    'Search request: needle (user expects workspace search context in prompt)',
+  );
+  assert.ok(finalPrompt.includes('Search request: needle'));
+});
+
+test('buildChatRequest: uses options.readFile stub instead of disk', async () => {
+  let calls = 0;
+  const { bundle } = await buildChatRequest('check @file:stub.ts now', '/workspace', {
+    readFile: (): Promise<string> => {
+      calls += 1;
+      return Promise.resolve('stub-content');
+    },
+  });
+  assert.equal(calls, 1);
+  assert.equal(bundle.files[0]?.content, 'stub-content');
+});
