@@ -1,9 +1,11 @@
 /**
  * Minimal Anthropic Messages API adapter (`/v1/messages`).
  *
- * Non-streaming path implemented for parity with the OpenAI-compatible
- * `complete()` contract; streaming is left out of this surface until the
- * recorded fixtures for the Anthropic SSE format are settled.
+ * Streaming path parses Anthropic's server-sent event format:
+ * `message_start`, `content_block_start`/`content_block_delta` (with
+ * `text_delta` payloads) and `message_stop`. Malformed or unknown event
+ * lines are skipped so keepalive comments and partial frames do not abort
+ * the stream; an explicit `error` event raises a redacted error.
  */
 
 import type {
@@ -26,7 +28,7 @@ export interface AnthropicAdapterConfig {
 }
 
 const DEFAULT_CAPABILITIES: ProviderCapabilities = {
-  supportsStreaming: false,
+  supportsStreaming: true,
   supportsTools: true,
   contextWindowTokens: 200000,
 };
@@ -73,9 +75,26 @@ export class AnthropicProvider implements ProviderAdapter {
   }
 
   async *stream(request: ChatRequest): AsyncGenerator<ChatChunk, void, void> {
-    // Deliberately unimplemented until recorded fixtures land in tests.
-    const response = await this.complete(request);
-    yield { delta: response.text, done: false };
+    const payload = {
+      model: request.model,
+      max_tokens: request.maxOutputTokens,
+      temperature: request.temperature ?? 0,
+      messages: request.messages.map(message => ({
+        role: message.role === 'tool' ? 'user' : message.role,
+        content: [{ type: 'text', text: message.content }],
+      })),
+      stream: true,
+    };
+
+    const response = await this.doFetch('/v1/messages', payload, request.signal);
+    if (!response.ok) {
+      throw new Error(`provider ${this.id} failed with HTTP ${response.status}`);
+    }
+
+    const body = await response.text();
+    for (const delta of parseMessagesSSE(body)) {
+      yield { delta, done: false };
+    }
     yield { delta: '', done: true };
   }
 
@@ -94,6 +113,53 @@ export class AnthropicProvider implements ProviderAdapter {
       ...(signal !== undefined ? { signal } : {}),
     });
   }
+}
+
+function parseMessagesSSE(body: string): string[] {
+  const out: string[] = [];
+  for (const rawLine of body.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line.startsWith('data:')) {
+      continue;
+    }
+    const data = line.slice('data:'.length).trim();
+    if (data === '') {
+      continue;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(data);
+    } catch {
+      // Ignore keepalive or malformed SSE lines; hosts can surface raw errors upstream.
+      continue;
+    }
+    const root = asRecord(parsed);
+    const type = typeof root['type'] === 'string' ? root['type'] : '';
+    switch (type) {
+      case 'message_start':
+      case 'content_block_start':
+      case 'content_block_stop':
+      case 'message_delta':
+        break;
+      case 'content_block_delta': {
+        const delta = asRecord(root['delta']);
+        if (delta['type'] === 'text_delta' && typeof delta['text'] === 'string') {
+          out.push(delta['text']);
+        }
+        break;
+      }
+      case 'message_stop':
+        return out;
+      case 'error': {
+        const err = asRecord(root['error']);
+        const message = typeof err['message'] === 'string' ? err['message'] : 'unknown error';
+        throw new Error(`Anthropic stream error: ${redactSecrets(message)}`);
+      }
+      default:
+        break;
+    }
+  }
+  return out;
 }
 
 function parseMessagesResponse(body: string): { text: string; finishReason: ChatResponse['finishReason'] } {

@@ -5,12 +5,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   MAX_CONTEXT_FILE_BYTES,
+  MAX_SEARCH_CONTEXT_FILES,
   buildChatRequest,
   collectContext,
   formatAskWithContext,
   parseMentions,
   renderContextBlock,
 } from '../src/context.ts';
+import { StudioIDE } from '../src/ide.ts';
 
 function withTempWorkspaceAsync(fn: (root: string) => Promise<void>): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), 'curser-studio-'));
@@ -140,7 +142,7 @@ test('collectContext: secrets are redacted in file content', async () => {
   assert.ok(file.content.includes('[REDACTED:openai-key]'));
 });
 
-test('collectContext: search mention produces a search note, no files', async () => {
+test('collectContext: search mention produces a fallback search note when no backend provided', async () => {
   const bundle = await collectContext(
     '/workspace',
     [{ kind: 'search', query: 'login' }],
@@ -151,6 +153,140 @@ test('collectContext: search mention produces a search note, no files', async ()
     bundle.searchNote,
     'Search request: login (user expects workspace search context in prompt)',
   );
+});
+
+test('collectContext: search with backend includes matched files as redacted context blocks', async () => {
+  const bundle = await collectContext(
+    '/workspace',
+    [{ kind: 'search', query: 'needle' }],
+    {
+      searchText: () => Promise.resolve([
+        { absolute: '/workspace/src/hit.ts', relative: 'src/hit.ts' },
+      ]),
+      readFile: (absPath: string): Promise<string> => {
+        assert.equal(absPath, join('/workspace', 'src/hit.ts'));
+        return Promise.resolve('const needle = "sk-abcdefghijklmnopqrstuvwxyz123456";');
+      },
+    },
+  );
+  assert.deepEqual(bundle.files.map(f => f.path), ['src/hit.ts']);
+  assert.ok(!bundle.files[0]?.content.includes('sk-abcdefghijklmnopqrstuvwxyz123456'));
+  assert.ok(bundle.files[0]?.content.includes('[REDACTED:openai-key]'));
+  assert.equal(bundle.searchNote, 'Search results for "needle": src/hit.ts');
+});
+
+test('collectContext: search backend matches are path-validated, capped and redacted', async () => {
+  const matches = [
+    { absolute: '/workspace/ok.ts', relative: 'ok.ts' },
+    { absolute: '/workspace/../escape.ts', relative: '../escape.ts' },
+    { absolute: '/workspace/.git/config', relative: '.git/config' },
+    { absolute: '/workspace/.vscode/settings.json', relative: '.vscode/settings.json' },
+    { absolute: '/workspace/abs.ts', relative: '/abs.ts' },
+    { absolute: '/workspace/big.txt', relative: 'big.txt' },
+  ];
+  const bundle = await collectContext(
+    '/workspace',
+    [{ kind: 'search', query: 'token' }],
+    {
+      searchText: () => Promise.resolve(matches),
+      readFile: (absPath: string): Promise<string> => {
+        if (absPath.endsWith('big.txt')) {
+          return Promise.resolve('y'.repeat(MAX_CONTEXT_FILE_BYTES + 50));
+        }
+        return Promise.resolve('ok');
+      },
+    },
+  );
+  assert.deepEqual(bundle.files.map(f => f.path), ['ok.ts', 'big.txt']);
+  const big = bundle.files.find(f => f.path === 'big.txt');
+  assert.ok(big);
+  assert.equal(big.truncated, true);
+  assert.ok(big.content.endsWith('… [truncated]'));
+  assert.equal(bundle.searchNote, 'Search results for "token": ok.ts, big.txt');
+});
+
+test('collectContext: search backend respects MAX_SEARCH_CONTEXT_FILES cap', async () => {
+  const matches = Array.from({ length: MAX_SEARCH_CONTEXT_FILES + 3 }, (_, i) => ({
+    absolute: `/workspace/f${i}.txt`,
+    relative: `f${i}.txt`,
+  }));
+  const bundle = await collectContext(
+    '/workspace',
+    [{ kind: 'search', query: 'cap' }],
+    {
+      searchText: () => Promise.resolve(matches),
+      readFile: (): Promise<string> => Promise.resolve('body'),
+    },
+  );
+  assert.equal(bundle.files.length, MAX_SEARCH_CONTEXT_FILES);
+  assert.deepEqual(
+    bundle.files.map(f => f.path),
+    matches.slice(0, MAX_SEARCH_CONTEXT_FILES).map(m => m.relative),
+  );
+  assert.ok(bundle.searchNote?.includes(`f${MAX_SEARCH_CONTEXT_FILES - 1}.txt`));
+  assert.ok(!bundle.searchNote?.includes(`f${MAX_SEARCH_CONTEXT_FILES}.txt`));
+});
+
+test('collectContext: search backend error produces a failure note, no files', async () => {
+  const bundle = await collectContext(
+    '/workspace',
+    [{ kind: 'search', query: 'boom' }],
+    {
+      searchText: () => Promise.reject(new Error('disk exploded sk-abcdefghijklmnopqrstuvwxyz123456')),
+      readFile: (): Promise<string> => Promise.resolve('unused'),
+    },
+  );
+  assert.equal(bundle.files.length, 0);
+  assert.ok(bundle.searchNote);
+  assert.ok(bundle.searchNote.includes('Search failed: boom'));
+  assert.ok(!bundle.searchNote.includes('sk-abcdefghijklmnopqrstuvwxyz123456'));
+});
+
+test('collectContext: search backend with no matches produces a no-match note', async () => {
+  const bundle = await collectContext(
+    '/workspace',
+    [{ kind: 'search', query: 'zzz' }],
+    {
+      searchText: () => Promise.resolve([]),
+      readFile: (): Promise<string> => Promise.resolve('unused'),
+    },
+  );
+  assert.equal(bundle.files.length, 0);
+  assert.equal(bundle.searchNote, 'Search found no matches: zzz');
+});
+
+test('collectContext: search backend whose matches all fail validation produces a no-match note', async () => {
+  const bundle = await collectContext(
+    '/workspace',
+    [{ kind: 'search', query: 'ghost' }],
+    {
+      searchText: () => Promise.resolve([
+        { absolute: '/workspace/../escape.ts', relative: '../escape.ts' },
+        { absolute: '/workspace/.git/config', relative: '.git/config' },
+      ]),
+      readFile: (): Promise<string> => Promise.resolve('unused'),
+    },
+  );
+  assert.equal(bundle.files.length, 0);
+  assert.equal(bundle.searchNote, 'Search found no matches: ghost');
+});
+
+test('collectContext: search matches dedupe against @file mentions', async () => {
+  const bundle = await collectContext(
+    '/workspace',
+    [
+      { kind: 'file', target: 'src/dup.ts' },
+      { kind: 'search', query: 'dup' },
+    ],
+    {
+      searchText: () => Promise.resolve([
+        { absolute: '/workspace/src/dup.ts', relative: 'src/dup.ts' },
+      ]),
+      readFile: (): Promise<string> => Promise.resolve('dup-body'),
+    },
+  );
+  assert.deepEqual(bundle.files.map(f => f.path), ['src/dup.ts']);
+  assert.equal(bundle.searchNote, 'Search results for "dup": src/dup.ts');
 });
 
 test('renderContextBlock: empty bundle renders empty string', () => {
@@ -216,6 +352,51 @@ test('buildChatRequest: search-only prompt carries search note', async () => {
     'Search request: needle (user expects workspace search context in prompt)',
   );
   assert.ok(finalPrompt.includes('Search request: needle'));
+});
+
+test('buildChatRequest: @search: performs a real workspace search via StudioIDE backend', async () => {
+  await withTempWorkspaceAsync(async root => {
+    mkdirSync(join(root, 'src'), { recursive: true });
+    writeFileSync(join(root, 'src', 'hit.ts'), 'export const needle = "sk-abcdefghijklmnopqrstuvwxyz123456";\n', 'utf8');
+    writeFileSync(join(root, 'src', 'miss.ts'), 'nothing relevant here\n', 'utf8');
+    const ide = new StudioIDE(root);
+    const { finalPrompt, bundle } = await buildChatRequest('explain @search:needle please', root, {
+      searchText: (query, options) => ide.searchText(query, options),
+    });
+    assert.deepEqual(bundle.files.map(f => f.path), ['src/hit.ts']);
+    assert.ok(!bundle.files[0]?.content.includes('sk-abcdefghijklmnopqrstuvwxyz123456'));
+    assert.ok(bundle.files[0]?.content.includes('[REDACTED:openai-key]'));
+    assert.equal(bundle.searchNote, 'Search results for "needle": src/hit.ts');
+    assert.ok(finalPrompt.includes('--- context: src/hit.ts ---'));
+    assert.ok(finalPrompt.includes('Search results for "needle"'));
+    assert.ok(finalPrompt.endsWith('explain please'));
+  });
+});
+
+test('buildChatRequest: @search: with no matches emits a no-match note and no context block', async () => {
+  await withTempWorkspaceAsync(async root => {
+    writeFileSync(join(root, 'a.txt'), 'alpha only\n', 'utf8');
+    const ide = new StudioIDE(root);
+    const { finalPrompt, bundle } = await buildChatRequest('@search:zzzwhat', root, {
+      searchText: (query, options) => ide.searchText(query, options),
+    });
+    assert.equal(bundle.files.length, 0);
+    assert.equal(bundle.searchNote, 'Search found no matches: zzzwhat');
+    assert.equal(finalPrompt, 'Search found no matches: zzzwhat');
+  });
+});
+
+test('buildChatRequest: @search: backend file contents are capped per-file', async () => {
+  await withTempWorkspaceAsync(async root => {
+    writeFileSync(join(root, 'big.txt'), `needle ${'x'.repeat(MAX_CONTEXT_FILE_BYTES + 64)}`, 'utf8');
+    const ide = new StudioIDE(root);
+    const { bundle } = await buildChatRequest('@search:needle', root, {
+      searchText: (query, options) => ide.searchText(query, options),
+    });
+    assert.equal(bundle.files.length, 1);
+    assert.equal(bundle.files[0]?.truncated, true);
+    assert.ok(bundle.files[0]?.content.endsWith('… [truncated]'));
+  });
 });
 
 test('buildChatRequest: uses options.readFile stub instead of disk', async () => {

@@ -3,13 +3,17 @@
  *
  * Parses `@file:` / `@search:` mentions out of raw prompts, validates the
  * referenced relative paths, reads file contents (capped and redacted), and
- * renders a provider-ready prompt with a context block. No actual workspace
- * search is performed for `@search:` — it is carried as plain text.
+ * renders a provider-ready prompt with a context block. When a filesystem
+ * search backend is supplied via `options.searchText` (e.g. StudioIDE's
+ * searchText), `@search:` mentions run a real workspace search and the
+ * matched files are included as capped, redacted context blocks; otherwise
+ * the mention is carried as a plain-text search note fallback.
  */
 
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { redactSecrets } from '../../ai-core/src/redact.ts';
+import type { IDE, WorkspacePath } from '../../ai-core/src/ide.ts';
 
 export interface FileMention {
   readonly kind: 'file';
@@ -36,9 +40,20 @@ export interface ContextBundle {
 export interface CollectContextOptions {
   readonly readFile?: (absPath: string) => Promise<string>;
   readonly maxBytesPerFile?: number;
+  /**
+   * Filesystem-backed search implementation (structurally compatible with
+   * `IDE['searchText']`, e.g. `StudioIDE.prototype.searchText` bound to an
+   * instance). When omitted, `@search:` mentions fall back to a plain-text
+   * note instead of performing a search.
+   */
+  readonly searchText?: IDE['searchText'];
 }
 
 export const MAX_CONTEXT_FILE_BYTES = 8192;
+/** Maximum number of files a single @search: mention contributes to the prompt. */
+export const MAX_SEARCH_CONTEXT_FILES = 5;
+/** Maximum number of matches requested from the search backend per @search: mention. */
+export const MAX_SEARCH_BACKEND_RESULTS = 20;
 
 const TOKEN_START = /@(file|search):/g;
 const WHITESPACE = /\s/;
@@ -134,8 +149,12 @@ function truncateToBytes(content: string, maxBytes: number): { text: string; tru
  * (via `options.readFile` or `fs/promises.readFile`), capped to
  * `options.maxBytesPerFile` (default MAX_CONTEXT_FILE_BYTES) and redacted.
  * Paths that are invalid, missing or unreadable are skipped silently.
- * `@search` mentions are carried as a plain-text search note; no search is
- * performed.
+ * `@search` mentions: when `options.searchText` is provided, a real search is
+ * run and each matched workspace-relative path that passes the same relative
+ * path validation is read, capped and redacted into the bundle (at most
+ * MAX_SEARCH_CONTEXT_FILES per mention); a note summarizing the search is
+ * emitted alongside. When no search backend is provided, or the search finds
+ * no usable match, a plain-text fallback note is emitted instead.
  */
 export async function collectContext(
   workspaceRoot: string,
@@ -145,29 +164,68 @@ export async function collectContext(
   const reader =
     options?.readFile ?? ((absPath: string): Promise<string> => readFile(absPath, 'utf8'));
   const maxBytes = options?.maxBytesPerFile ?? MAX_CONTEXT_FILE_BYTES;
+  const searchText = options?.searchText;
 
   const files: { path: string; content: string; truncated: boolean }[] = [];
+  const seenPaths = new Set<string>();
   const searchNotes: string[] = [];
+
+  const addFile = async (path: string): Promise<boolean> => {
+    if (seenPaths.has(path)) {
+      return true;
+    }
+    if (!isValidRelativePath(path)) {
+      return false;
+    }
+    let content: string;
+    try {
+      content = await reader(join(workspaceRoot, path));
+    } catch {
+      return false;
+    }
+    seenPaths.add(path);
+    const { text, truncated } = truncateToBytes(content, maxBytes);
+    files.push({ path, content: redactSecrets(text), truncated });
+    return true;
+  };
 
   for (const mention of mentions) {
     if (mention.kind === 'search') {
-      searchNotes.push(
-        `Search request: ${mention.query} (user expects workspace search context in prompt)`,
-      );
+      if (searchText === undefined) {
+        searchNotes.push(
+          `Search request: ${mention.query} (user expects workspace search context in prompt)`,
+        );
+        continue;
+      }
+      let matches: readonly WorkspacePath[];
+      try {
+        matches = await searchText(mention.query, { maxResults: MAX_SEARCH_BACKEND_RESULTS });
+      } catch (error) {
+        const message = redactSecrets(error instanceof Error ? error.message : String(error));
+        searchNotes.push(`Search failed: ${mention.query} (${message})`);
+        continue;
+      }
+      const included: string[] = [];
+      for (const match of matches) {
+        if (included.length >= MAX_SEARCH_CONTEXT_FILES) {
+          break;
+        }
+        if (await addFile(match.relative)) {
+          included.push(match.relative);
+        }
+      }
+      if (included.length === 0) {
+        searchNotes.push(`Search found no matches: ${mention.query}`);
+        continue;
+      }
+      searchNotes.push(`Search results for "${mention.query}": ${included.join(', ')}`);
       continue;
     }
     const relativePath = mention.target;
     if (!isValidRelativePath(relativePath)) {
       continue;
     }
-    let content: string;
-    try {
-      content = await reader(join(workspaceRoot, relativePath));
-    } catch {
-      continue;
-    }
-    const { text, truncated } = truncateToBytes(content, maxBytes);
-    files.push({ path: relativePath, content: redactSecrets(text), truncated });
+    await addFile(relativePath);
   }
 
   const searchNote = searchNotes.length > 0 ? searchNotes.join('\n') : null;
@@ -192,7 +250,8 @@ export function renderContextBlock(bundle: ContextBundle): string {
 
 /**
  * Combines the rendered context block with the prompt remaining after mention
- * tokens are stripped. Accepts the raw prompt (mention syntax allowed).
+ * tokens are stripped. Accepts the raw prompt (mention syntax allowed) and a
+ * pre-built bundle (see collectContext); no search is performed here.
  */
 export function formatAskWithContext(rawPrompt: string, bundle: ContextBundle): string {
   const cleaned = parseMentions(rawPrompt).prompt;
@@ -203,7 +262,9 @@ export function formatAskWithContext(rawPrompt: string, bundle: ContextBundle): 
  * Parses mentions from `rawPrompt`, collects the referenced context under
  * `workspaceRoot`, and returns the provider-ready prompt together with the
  * bundle it was built from. When the prompt consisted only of mentions, the
- * context block alone is returned as `finalPrompt`.
+ * context block alone is returned as `finalPrompt`. Pass
+ * `options.searchText` (e.g. a StudioIDE instance's `searchText` bound to
+ * the workspace root) to perform real workspace search for `@search:`.
  */
 export async function buildChatRequest(
   rawPrompt: string,

@@ -172,6 +172,7 @@ async function run(argv: readonly string[]): Promise<number> {
   if (!existsSync(root) || !statSync(root).isDirectory()) {
     throw new UsageError(`workspace root does not exist or is not a directory: ${root}`);
   }
+  const workspaceIDE = new StudioIDE(root);
 
   const loaded = loadConfig(root);
   if (loaded.created) {
@@ -266,7 +267,9 @@ async function run(argv: readonly string[]): Promise<number> {
           break;
         }
         try {
-          const { finalPrompt, bundle } = await buildChatRequest(argument, root);
+          const { finalPrompt, bundle } = await buildChatRequest(argument, root, {
+            searchText: (query, options) => workspaceIDE.searchText(query, options),
+          });
           if (bundle.files.length > 0) {
             console.log(`context: ${bundle.files.length} file(s) in scope`);
           }
