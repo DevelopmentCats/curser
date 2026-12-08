@@ -290,13 +290,15 @@ test('collectContext: search matches dedupe against @file mentions', async () =>
 });
 
 test('renderContextBlock: empty bundle renders empty string', () => {
-  assert.equal(renderContextBlock({ files: [], searchNote: null }), '');
+  assert.equal(renderContextBlock({ files: [], searchNote: null, gitDiff: null, gitNote: null }), '');
 });
 
 test('renderContextBlock: renders file blocks and search note', () => {
   const rendered = renderContextBlock({
     files: [{ path: 'a.ts', content: 'const a = 1;', truncated: false }],
     searchNote: 'Search request: a (user expects workspace search context in prompt)',
+    gitDiff: null,
+    gitNote: null,
   });
   assert.ok(rendered.includes('--- context: a.ts ---\nconst a = 1;\n--- end context: a.ts ---'));
   assert.ok(rendered.includes('Search request: a (user expects workspace search context in prompt)'));
@@ -306,6 +308,8 @@ test('formatAskWithContext: joins context block and cleaned prompt', () => {
   const bundle = {
     files: [{ path: 'a.ts', content: 'body', truncated: false }],
     searchNote: null,
+    gitDiff: null,
+    gitNote: null,
   };
   const out = formatAskWithContext('explain @file:a.ts this', bundle);
   assert.ok(out.startsWith('--- context: a.ts ---\nbody\n--- end context: a.ts ---\n\n'));

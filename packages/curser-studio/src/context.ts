@@ -1,18 +1,23 @@
 /**
  * Workspace context collection for Curser Studio prompts.
  *
- * Parses `@file:` / `@search:` mentions out of raw prompts, validates the
+ * Parses `@file:` / `@search:` / `@git:` mentions out of raw prompts, validates the
  * referenced relative paths, reads file contents (capped and redacted), and
  * renders a provider-ready prompt with a context block. When a filesystem
  * search backend is supplied via `options.searchText` (e.g. StudioIDE's
  * searchText), `@search:` mentions run a real workspace search and the
  * matched files are included as capped, redacted context blocks; otherwise
  * the mention is carried as a plain-text search note fallback.
+ * `@git:` (or `@git:diff`, case-insensitive) requests the working-tree diff
+ * vs HEAD; it is fetched once per request via `options.gitDiff` when such a
+ * backend is supplied, capped to MAX_CONTEXT_FILE_BYTES and redacted. Any
+ * other `@git:<value>` is ignored silently, like invalid `@file:` paths.
  */
 
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { redactSecrets } from '../../ai-core/src/redact.ts';
+import { loadCurserignore } from '../../ai-core/src/services/ignore.ts';
 import type { IDE, WorkspacePath } from '../../ai-core/src/ide.ts';
 
 export interface FileMention {
@@ -25,7 +30,11 @@ export interface SearchMention {
   readonly query: string;
 }
 
-export type Mention = FileMention | SearchMention;
+export interface GitMention {
+  readonly kind: 'git';
+}
+
+export type Mention = FileMention | SearchMention | GitMention;
 
 export interface ParseResult {
   readonly prompt: string;
@@ -35,6 +44,8 @@ export interface ParseResult {
 export interface ContextBundle {
   readonly files: readonly { path: string; content: string; truncated: boolean }[];
   readonly searchNote: string | null;
+  readonly gitDiff: string | null;
+  readonly gitNote: string | null;
 }
 
 export interface CollectContextOptions {
@@ -47,6 +58,12 @@ export interface CollectContextOptions {
    * note instead of performing a search.
    */
   readonly searchText?: IDE['searchText'];
+  /**
+   * Working-tree diff backend (e.g. `new GitStatus(root).workingTreeDiff`).
+   * When omitted, `@git:` mentions are reported via
+   * `ContextBundle.gitNote` instead of performing a diff.
+   */
+  readonly gitDiff?: (workspaceRoot: string) => Promise<string>;
 }
 
 export const MAX_CONTEXT_FILE_BYTES = 8192;
@@ -55,7 +72,7 @@ export const MAX_SEARCH_CONTEXT_FILES = 5;
 /** Maximum number of matches requested from the search backend per @search: mention. */
 export const MAX_SEARCH_BACKEND_RESULTS = 20;
 
-const TOKEN_START = /@(file|search):/g;
+const TOKEN_START = /@(file|search|git):/g;
 const WHITESPACE = /\s/;
 
 function isTokenTerminator(ch: string): boolean {
@@ -63,11 +80,13 @@ function isTokenTerminator(ch: string): boolean {
 }
 
 /**
- * Consumes `@file:<path>` and `@search:<query>` tokens from `raw`. Token
- * values extend until the next whitespace character, the next `@`, or the end
- * of the string. An unterminated token at end-of-input absorbs everything
- * after the colon as its target/query. Remaining text is whitespace-normalized
- * (runs of whitespace collapse to single spaces, result is trimmed). When no
+ * Consumes `@file:<path>`, `@search:<query>` and `@git:` tokens from `raw`.
+ * Token values extend until the next whitespace character, the next `@`, or
+ * the end of the string. An unterminated token at end-of-input absorbs
+ * everything after the colon as its target/query. For `@git:` the value is
+ * optional and must be empty or `diff` (case-insensitive); anything else is
+ * ignored silently. Remaining text is whitespace-normalized (runs of
+ * whitespace collapse to single spaces, result is trimmed). When no
  * mentions are present the prompt is returned unchanged.
  */
 export function parseMentions(raw: string): ParseResult {
@@ -85,14 +104,19 @@ export function parseMentions(raw: string): ParseResult {
     }
     const value = raw.slice(valueStart, valueEnd).trim();
     if (value === '') {
+      if (kind === 'git') {
+        mentions.push({ kind: 'git' });
+      }
       TOKEN_START.lastIndex = valueEnd;
       spans.push({ start: match.index, end: valueEnd });
       continue;
     }
     if (kind === 'file') {
       mentions.push({ kind: 'file', target: value });
-    } else {
+    } else if (kind === 'search') {
       mentions.push({ kind: 'search', query: value });
+    } else if (value.toLowerCase() === 'diff') {
+      mentions.push({ kind: 'git' });
     }
     spans.push({ start: match.index, end: valueEnd });
     TOKEN_START.lastIndex = valueEnd;
@@ -165,6 +189,11 @@ function truncateToBytes(content: string, maxBytes: number): { text: string; tru
  * MAX_SEARCH_CONTEXT_FILES per mention); a note summarizing the search is
  * emitted alongside. When no search backend is provided, or the search finds
  * no usable match, a plain-text fallback note is emitted instead.
+ * `@git:` mentions: when `options.gitDiff` is provided, the working-tree diff
+ * is fetched once (regardless of how many `@git:` mentions are present),
+ * capped to MAX_CONTEXT_FILE_BYTES and redacted into `bundle.gitDiff`. When
+ * no diff backend is provided, or the backend throws, `bundle.gitDiff` is
+ * null and `bundle.gitNote` describes the problem (redacted).
  */
 export async function collectContext(
   workspaceRoot: string,
@@ -175,16 +204,22 @@ export async function collectContext(
     options?.readFile ?? ((absPath: string): Promise<string> => readFile(absPath, 'utf8'));
   const maxBytes = options?.maxBytesPerFile ?? MAX_CONTEXT_FILE_BYTES;
   const searchText = options?.searchText;
+  const gitDiff = options?.gitDiff;
+  const ignore = loadCurserignore(workspaceRoot);
 
   const files: { path: string; content: string; truncated: boolean }[] = [];
   const seenPaths = new Set<string>();
   const searchNotes: string[] = [];
+  let gitRequested = false;
 
   const addFile = async (path: string): Promise<boolean> => {
     if (seenPaths.has(path)) {
       return true;
     }
     if (!isValidRelativePath(path)) {
+      return false;
+    }
+    if (ignore.isIgnored(path, false)) {
       return false;
     }
     let content: string;
@@ -200,6 +235,10 @@ export async function collectContext(
   };
 
   for (const mention of mentions) {
+    if (mention.kind === 'git') {
+      gitRequested = true;
+      continue;
+    }
     if (mention.kind === 'search') {
       if (mention.query.trim() === '') {
         continue;
@@ -241,22 +280,46 @@ export async function collectContext(
     await addFile(relativePath);
   }
 
+  let gitDiffText: string | null = null;
+  let gitNote: string | null = null;
+  if (gitRequested) {
+    if (gitDiff === undefined) {
+      gitNote = 'Git diff requested but unavailable (no diff backend configured)';
+    } else {
+      try {
+        const raw = await gitDiff(workspaceRoot);
+        const { text } = truncateToBytes(raw, MAX_CONTEXT_FILE_BYTES);
+        gitDiffText = redactSecrets(text);
+      } catch (error) {
+        const message = redactSecrets(error instanceof Error ? error.message : String(error));
+        gitNote = `Git diff unavailable: ${message}`;
+      }
+    }
+  }
+
   const searchNote = searchNotes.length > 0 ? searchNotes.join('\n') : null;
-  return { files, searchNote };
+  return { files, searchNote, gitDiff: gitDiffText, gitNote };
 }
 
 /**
  * Renders the context block for a bundle: one `--- context: <path> ---`
- * section per file plus the search note when present. Returns an empty
- * string for an empty bundle. Content is assumed to be already redacted.
+ * section per file, then the git diff block and the search/git notes when
+ * present. Returns an empty string for an empty bundle. Content is assumed
+ * to be already redacted.
  */
 export function renderContextBlock(bundle: ContextBundle): string {
   const blocks: string[] = [];
   for (const file of bundle.files) {
     blocks.push(`--- context: ${file.path} ---\n${file.content}\n--- end context: ${file.path} ---`);
   }
+  if (bundle.gitDiff !== null) {
+    blocks.push(`--- context: git diff ---\n${bundle.gitDiff}\n--- end context: git diff ---`);
+  }
   if (bundle.searchNote !== null) {
     blocks.push(bundle.searchNote);
+  }
+  if (bundle.gitNote !== null) {
+    blocks.push(bundle.gitNote);
   }
   return blocks.join('\n');
 }

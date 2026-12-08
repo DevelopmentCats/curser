@@ -198,6 +198,60 @@ test('git status rejects roots outside the workspace root', async () => {
   }
 });
 
+test('git workingTreeDiff returns empty output on a clean repo', async () => {
+  const dir = await makeTmpDir();
+  try {
+    await seedRepo(dir);
+    const status = new GitStatus(dir);
+    const diff = await status.workingTreeDiff(dir);
+    assert.equal(diff.includes('… [diff truncated]'), false);
+    assert.equal(diff.trim(), '');
+  } finally {
+    await rmDir(dir);
+  }
+});
+
+test('git workingTreeDiff contains the path and added line after modifying a tracked file', async () => {
+  const dir = await makeTmpDir();
+  try {
+    await seedRepo(dir);
+    const file = path.join(dir, 'tracked.txt');
+    await fs.writeFile(file, 'before\n');
+    await git(dir, ['add', 'tracked.txt']);
+    await git(dir, ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-q', '-m', 'add tracked']);
+    await fs.writeFile(file, 'before\nafter-change\n');
+
+    const status = new GitStatus(dir);
+    const diff = await status.workingTreeDiff(dir);
+    assert.ok(diff.includes('tracked.txt'), 'expected diff to mention the file path');
+    assert.ok(diff.includes('+after-change'), 'expected diff to include the added line');
+  } finally {
+    await rmDir(dir);
+  }
+});
+
+test('git workingTreeDiff enforces the maxBytes cap and appends the marker', async () => {
+  const dir = await makeTmpDir();
+  try {
+    await seedRepo(dir);
+    const file = path.join(dir, 'big.txt');
+    await fs.writeFile(file, 'line-0\n');
+    await git(dir, ['add', 'big.txt']);
+    await git(dir, ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-q', '-m', 'add big']);
+    const body = Array.from({ length: 200 }, (_, i) => `line-${i}-padding-padding-padding`).join('\n') + '\n';
+    await fs.writeFile(file, body);
+
+    const status = new GitStatus(dir);
+    const diff = await status.workingTreeDiff(dir, { maxBytes: 64 });
+    const marker = '… [diff truncated]';
+    assert.ok(diff.endsWith(marker), 'expected diff to end with the truncation marker');
+    assert.ok(diff.includes(marker), 'expected diff to contain the truncation marker');
+    assert.ok(Buffer.byteLength(diff, 'utf8') <= 64 + Buffer.byteLength(marker, 'utf8') + 1);
+  } finally {
+    await rmDir(dir);
+  }
+});
+
 test('checkpoint rollback refuses writes through symlinks escaping the workspace', async () => {
   const dir = await makeTmpDir();
   try {

@@ -41,6 +41,10 @@ import type {
 } from '../../ai-core/src/gateway.ts';
 import { redactSecrets } from '../../ai-core/src/redact.ts';
 import {
+  loadCurserignore,
+  type CurserIgnore,
+} from '../../ai-core/src/services/ignore.ts';
+import {
   AnthropicProvider,
 } from '../../ai-core/src/providers/anthropic.ts';
 import {
@@ -63,6 +67,7 @@ function toPosix(path: string): string {
 
 export class StudioIDE implements IDE {
   private readonly root: string;
+  private readonly ignore: CurserIgnore;
   private auditEvents = 0;
 
   constructor(workspaceRoot: string) {
@@ -70,6 +75,7 @@ export class StudioIDE implements IDE {
       throw new TypeError('workspaceRoot must be a non-empty string');
     }
     this.root = resolve(workspaceRoot);
+    this.ignore = loadCurserignore(this.root);
   }
 
   get auditCount(): number {
@@ -141,10 +147,18 @@ export class StudioIDE implements IDE {
           if (SKIP_DIRS.has(name)) {
             continue;
           }
+          const relDir = toPosix(relative(this.root, full));
+          if (relDir !== '' && relDir !== '.' && this.ignore.isIgnored(relDir, true)) {
+            continue;
+          }
           walk(full);
           continue;
         }
         if (!stats.isFile() || stats.size > MAX_SEARCH_FILE_BYTES) {
+          continue;
+        }
+        const relFile = toPosix(relative(this.root, full));
+        if (this.ignore.isIgnored(relFile, false)) {
           continue;
         }
         let text: string;

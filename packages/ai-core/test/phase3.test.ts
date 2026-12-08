@@ -7,6 +7,7 @@ import { AppendOnlyAuditLog, InMemoryAuditSink } from '../src/audit.ts';
 import { containsSecret, redactSecrets } from '../src/redact.ts';
 import { RepoMap } from '../src/services/repo-map.ts';
 import { McpApprovals } from '../src/services/mcp-approvals.ts';
+import { loadCurserignore } from '../src/services/ignore.ts';
 
 const SECRET = 'sk-test1234567890abcdefghijkl';
 
@@ -194,6 +195,41 @@ test('mcp approvals: list returns redacted summaries with no secrets', async () 
     }
     // Summary redaction is the same helper used by the sink; assert directly.
     assert.equal(redactSecrets(SECRET), '[REDACTED:openai-key]');
+  } finally {
+    await rmDir(dir);
+  }
+});
+
+test('repo-map honors .curserignore: ignored-dir/ excludes files beneath it', async () => {
+  const dir = await makeTmpDir();
+  try {
+    await fs.writeFile(path.join(dir, 'kept.ts'), 'export function kept(): void {}\n');
+    await fs.mkdir(path.join(dir, 'secret-dir'), { recursive: true });
+    await fs.writeFile(path.join(dir, 'secret-dir', 'hidden.ts'), 'export function hidden(): void {}\n');
+    await fs.writeFile(path.join(dir, '.curserignore'), 'secret-dir/\n');
+
+    const map = new RepoMap([dir], loadCurserignore(dir));
+    const entries = await map.scan();
+    const paths = entries.map(entry => entry.relPath);
+    assert.ok(paths.includes('kept.ts'), 'kept file must be scanned');
+    assert.ok(!paths.some(p => p.includes('secret-dir')), 'ignored directory must be pruned');
+  } finally {
+    await rmDir(dir);
+  }
+});
+
+test('repo-map honors .curserignore: glob pattern excludes matching files', async () => {
+  const dir = await makeTmpDir();
+  try {
+    await fs.writeFile(path.join(dir, 'component.snap.ts'), 'export function snap(): void {}\n');
+    await fs.writeFile(path.join(dir, 'component.ts'), 'export function component(): void {}\n');
+    await fs.writeFile(path.join(dir, '.curserignore'), '*.snap.ts\n');
+
+    const map = new RepoMap([dir], loadCurserignore(dir));
+    const entries = await map.scan();
+    const paths = entries.map(entry => entry.relPath);
+    assert.ok(paths.includes('component.ts'), 'non-matching file must be scanned');
+    assert.ok(!paths.includes('component.snap.ts'), 'glob-ignored file must be excluded');
   } finally {
     await rmDir(dir);
   }

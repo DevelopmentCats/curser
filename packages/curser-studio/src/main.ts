@@ -30,6 +30,9 @@ import {
   resolveApiKeyEnvName,
 } from './config.ts';
 import { buildChatRequest } from './context.ts';
+import { loadRules, renderRulesBlock } from './rules.ts';
+import { GitStatus } from '../../ai-core/src/services/git-status.ts';
+import { loadCurserignore } from '../../ai-core/src/services/ignore.ts';
 import { redactSecrets } from '../../ai-core/src/redact.ts';
 import type { PermissionRequest } from '../../ai-core/src/permission.ts';
 import { PermissionEngine } from '../../ai-core/src/permission.ts';
@@ -64,7 +67,10 @@ const HELP_TEXT = [
   'Commands (typed on stdin):',
   '  :help             Show the command list.',
   '  :ls               List changed files (read-only git status).',
+  '                    Files matching .curserignore are hidden.',
   '  :ask <prompt>     Send the prompt to the selected provider.',
+  '                    Supports @file:<path>, @search:<query> and @git: context mentions.',
+  '                    @git: includes the working-tree diff vs HEAD (capped).',
   '                    Prints elapsed milliseconds and an estimated token count',
   '                    (characters / 4). Output is redacted before printing.',
   '  :edit <relative-file>',
@@ -95,13 +101,18 @@ const HELP_TEXT = [
   '  entries (name/id/baseUrl/apiKeyEnv), model, temperature, maxOutputTokens',
   '  and maxSteps. apiKeyEnv holds the *name* of an environment variable, never',
   '  a secret. Key values are read at request time and never printed.',
+  '  <workspaceRoot>/.curser/rules.md — if present, injected into :ask prompts',
+  '                    (rules for the assistant, capped 8 KiB, redacted).',
 ].join('\n');
 
 const COMMANDS_HELP = [
   'Commands:',
   '  :help             Show this list.',
   '  :ls               List changed files (read-only git status).',
+  '                    Files matching .curserignore are hidden.',
   '  :ask <prompt>     Send a prompt; prints elapsed ms and estimated tokens (chars/4).',
+  '                    Supports @file:<path>, @search:<query> and @git: mentions',
+  '                    (@git: includes the working-tree diff vs HEAD, capped).',
   '  :edit <file>      Edit mode: following stdin lines (@@ SEARCH / @@ REPLACE / @@)',
   '                    form edit blocks until the next : command; shows a diff.',
   '  :apply            Write the pending edit to disk. Creates a checkpoint first;',
@@ -289,7 +300,12 @@ async function run(argv: readonly string[]): Promise<number> {
           console.log('not a git work tree — no changed files to report');
           break;
         }
-        printChangedFiles(summary.files);
+        const matcher = loadCurserignore(root);
+        const visible = summary.files.filter(f => !matcher.isIgnored(f.path, false));
+        if (visible.length !== summary.files.length) {
+          console.log(`${summary.files.length - visible.length} changed file(s) hidden by .curserignore`);
+        }
+        printChangedFiles(visible);
         break;
       }
       case 'ask': {
@@ -298,11 +314,18 @@ async function run(argv: readonly string[]): Promise<number> {
           break;
         }
         try {
-          const { finalPrompt, bundle } = await buildChatRequest(argument, root, {
+          const rules = await loadRules(root);
+          const { finalPrompt: promptWithContext, bundle } = await buildChatRequest(argument, root, {
             searchText: (query, options) => workspaceIDE.searchText(query, options),
+            gitDiff: (rootDir) => new GitStatus(rootDir).workingTreeDiff(rootDir),
           });
+          const rulesBlock = renderRulesBlock(rules);
+          const finalPrompt = rulesBlock === '' ? promptWithContext : `${rulesBlock}\n\n${promptWithContext}`;
           if (bundle.files.length > 0) {
             console.log(`context: ${bundle.files.length} file(s) in scope`);
+          }
+          if (rules !== null) {
+            console.log('rules: .curser/rules.md in scope');
           }
           const result = await runAsk({ prompt: finalPrompt, config, provider });
           console.log(`provider=${result.providerId} model=${result.model} elapsed=${result.elapsedMs}ms estimatedTokens=${result.estimatedTokens} (chars/4)`);

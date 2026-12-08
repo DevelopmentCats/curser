@@ -12,6 +12,7 @@
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { redactSecrets } from '../redact.ts';
+import type { CurserIgnore } from './ignore.ts';
 
 export interface RepoMapEntry {
   /** POSIX path relative to the workspace root that contains the file. */
@@ -115,17 +116,20 @@ async function readFileLimited(file: string): Promise<string | null> {
 
 export class RepoMap {
   private readonly workspaceRoots: readonly string[];
+  private readonly ignore: CurserIgnore | null;
   private scanned: RepoMapEntry[] | null = null;
 
-  constructor(workspaceRoots: readonly string[]) {
+  constructor(workspaceRoots: readonly string[], ignore?: CurserIgnore | null) {
     this.workspaceRoots = [...workspaceRoots];
+    this.ignore = ignore ?? null;
   }
 
   async scan(): Promise<RepoMapEntry[]> {
     const entries: RepoMapEntry[] = [];
+    const ignore = this.ignore;
     for (const root of this.workspaceRoots) {
       const absoluteRoot = path.resolve(root);
-      await this.walk(absoluteRoot, absoluteRoot, entries);
+      await this.walk(absoluteRoot, absoluteRoot, entries, ignore);
     }
     entries.sort((a, b) => a.relPath.localeCompare(b.relPath));
     this.scanned = entries;
@@ -157,7 +161,7 @@ export class RepoMap {
     return output;
   }
 
-  private async walk(absoluteRoot: string, current: string, entries: RepoMapEntry[]): Promise<void> {
+  private async walk(absoluteRoot: string, current: string, entries: RepoMapEntry[], ignore: CurserIgnore | null): Promise<void> {
     let dirents;
     try {
       dirents = await fs.readdir(current, { withFileTypes: true });
@@ -165,13 +169,17 @@ export class RepoMap {
       return;
     }
     const sorted = [...dirents].sort((a, b) => a.name.localeCompare(b.name));
+    const currentRel = path.relative(absoluteRoot, current).split(path.sep).join('/') || '.';
     for (const dirent of sorted) {
+      const relChild = currentRel === '.' ? dirent.name : `${currentRel}/${dirent.name}`;
       if (dirent.isDirectory()) {
         if (SKIP_DIRECTORIES.has(dirent.name)) continue;
-        await this.walk(absoluteRoot, path.join(current, dirent.name), entries);
+        if (ignore?.isIgnored(relChild, true)) continue;
+        await this.walk(absoluteRoot, path.join(current, dirent.name), entries, ignore);
         continue;
       }
       if (!dirent.isFile()) continue;
+      if (ignore?.isIgnored(relChild, false)) continue;
       const extension = path.extname(dirent.name).toLowerCase();
       if (!CODE_EXTENSIONS.has(extension)) continue;
       const full = path.join(current, dirent.name);

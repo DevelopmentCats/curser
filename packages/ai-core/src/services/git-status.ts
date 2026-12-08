@@ -40,6 +40,25 @@ export interface StageSummary {
   readonly deletions: number;
 }
 
+const TRUNCATED_MARKER = '… [diff truncated]';
+
+function capUtf8Bytes(input: string, maxBytes: number): string {
+  if (Buffer.byteLength(input, 'utf8') <= maxBytes) {
+    return input;
+  }
+  let used = 0;
+  let out = '';
+  for (const ch of input) {
+    const len = Buffer.byteLength(ch, 'utf8');
+    if (used + len > maxBytes) {
+      break;
+    }
+    out += ch;
+    used += len;
+  }
+  return `${out}\n${TRUNCATED_MARKER}`;
+}
+
 function assertUnderRoot(root: string, workspaceRoot: string): string {
   const absoluteWorkspace = path.resolve(workspaceRoot);
   const absoluteRoot = path.resolve(root);
@@ -158,6 +177,19 @@ export class GitStatus {
       insertions: insertMatch ? Number(insertMatch[1]) : 0,
       deletions: deleteMatch ? Number(deleteMatch[1]) : 0,
     };
+  }
+
+  /**
+   * Returns `git diff HEAD --` output for `root`, redacted, capped to
+   * maxBytes bytes (default 32768) of the UTF-8 output. If the output
+   * exceeds the cap, the returned string ends with a marker line
+   * `… [diff truncated]` and contains at most maxBytes bytes of diff content
+   * plus the marker. Throws if root is not under the workspace root.
+   */
+  async workingTreeDiff(root: string, options?: { maxBytes?: number }): Promise<string> {
+    const maxBytes = options?.maxBytes ?? 32768;
+    const { stdout } = await runGit(root, this.workspaceRoot, ['diff', 'HEAD', '--']);
+    return capUtf8Bytes(stdout, maxBytes);
   }
 
   async currentBranch(root: string): Promise<string> {

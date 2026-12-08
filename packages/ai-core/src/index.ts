@@ -50,6 +50,8 @@ export type { AgentRuntimeConfig, AgentRunResult, AgentRunStatus } from './runti
 export { defaultToolDefs, validateToolDefinitions, resolveInsideRoots } from './runtime/tools.ts';
 export { RepoMap } from './services/repo-map.ts';
 export type { RepoMapEntry } from './services/repo-map.ts';
+export { createIgnoreMatcher, loadCurserignore, parseIgnoreLines, isValidIgnoreRelPath, CURSERIGNORE_RELATIVE_PATH, MAX_IGNORE_LINE_BYTES } from './services/ignore.ts';
+export type { CurserIgnore, IgnoreRule } from './services/ignore.ts';
 export { McpApprovals } from './services/mcp-approvals.ts';
 export type { McpServerRegistration, McpApprovalSummary, McpAccessKind } from './services/mcp-approvals.ts';
 export { LocalEmbeddings } from './services/embeddings.ts';
