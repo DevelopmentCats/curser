@@ -1,5 +1,9 @@
 # Curser
 
+<p align="center">
+  <img src="assets/logo-full.png" alt="Curser — cursed purple prism emblem beside the Curser wordmark" width="640">
+</p>
+
 Curser is an open-source, self-hostable AI IDE for people who want a local-first, no-account alternative to hosted AI editors. It is an independent project and is not affiliated with, endorsed by, or connected to Cursor, Anysphere, Microsoft, or GitHub.
 
 **Status: pre-alpha. Nothing here is stable yet.** AI harness and terminal/server shells are implemented and CI-green; the forked-editor binding (editor core) is not merged yet. No releases, tags, or packages are published; GitHub Actions produce only artifacts and summaries.
@@ -23,6 +27,7 @@ packages/ai-core        Editor-agnostic AI harness (gateway adapters, permission
 packages/curser-studio  Interactive terminal AI IDE shell (provider chat, git status, reviewed edits)
 packages/curser-server  Self-hostable HTTP API server (bearer-authed /api/ask, /api/files, /healthz)
 deploy/                 Compose and Helm deploy examples
+assets/                 Curser logo assets: `logo-full.png` (emblem + wordmark), `logo-mark.png` (emblem only, cropped from `logo-full.png`), `logo-mark-transparent.png` (emblem with background keyed to alpha), `logo-emblem.png` (standalone 1254×1254 emblem render)
 ```
 
 ## Run the shells
