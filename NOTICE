@@ -6,17 +6,32 @@ Copyright (c) 2026 DevelopmentCats and contributors. This file, and all original
 
 ## Third-party components
 
-No third-party code has been incorporated yet. When dependencies or vendored components are introduced, add them here with:
+### Editor base (in preparation, not yet incorporated)
 
-1. Component name and version
-2. Source and license (SPDX identifier)
-3. Copyright/attribution notice as required by the license
+Curser is being built against Code - OSS (`microsoft/vscode`). The overlay in
+`editor/` is applied to the upstream tag `1.149.0` (commit
+`fd90a6deb021003d28f232fd2199a70348aa3d28`) but is not vendored into this
+repository yet.
 
-Planned reference points (not yet integrated):
+- Component: Code - OSS / Visual Studio Code
+- Source: https://github.com/microsoft/vscode
+- Version: tag `1.149.0` (commit `fd90a6deb021003d28f232fd2199a70348aa3d28`)
+- License: MIT
+- Copyright: Copyright (c) Microsoft Corporation
 
-- Code - OSS / Visual Studio Code (MIT, Copyright (c) Microsoft Corporation) — candidate upstream for a patch-overlay fork path. If incorporated, the MIT license text and this notice must be retained.
-- Open VSX Registry — candidate extension gallery endpoint for an editor based on Code - OSS, not the Microsoft Marketplace.
-- Workspace components used by the AI harness: none by default; HTTP, TLS, and model traffic rely on standard Node.js/runtime capabilities.
+If and when Code - OSS code is incorporated into this repository, the MIT
+license text (`LICENSE.txt`) must be retained and this notice must be updated
+to reflect the actual integrated component set.
+
+### Extension gallery
+
+- Component: Open VSX Registry (endpoint only, no code)
+- Source: https://open-vsx.org
+- License: Eclipse Foundation open-source distribution
+
+### Workspace components used by the AI harness
+
+None by default; HTTP, TLS, and model traffic rely on standard Node.js/runtime capabilities.
 
 ## Trademarks
 

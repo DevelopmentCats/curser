@@ -37,5 +37,6 @@
     "itemUrl": "https://open-vsx.org/item?itemName={{id}}",
     "publisherUrl": "https://open-vsx.org/publisher?publisherName={{publisher}}"
   },
-  "commit": "fd90a6deb021003d28f232fd2199a70348aa3d28"
+  "commit": "fd90a6deb021003d28f232fd2199a70348aa3d28",
+  "enableTelemetry": false
 }

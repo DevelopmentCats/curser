@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop">
+	<id>com.developmentcats.Curser.desktop</id>
+	<metadata_license>MIT</metadata_license>
+	<project_license>MIT</project_license>
+	<name>Curser</name>
+	<url type="homepage">https://github.com/DevelopmentCats/curser</url>
+	<summary>Curser - AI IDE (self-hostable, BYO keys)</summary>
+	<description>
+		<p>Curser is an open-source, self-hostable AI IDE for people who liked Cursor before it was "grokified". It is built on Code - OSS (MIT) and uses Open VSX for extensions. See https://github.com/DevelopmentCats/curser for installation instructions.</p>
+	</description>
+</component>

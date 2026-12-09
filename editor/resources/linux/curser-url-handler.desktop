@@ -1,0 +1,12 @@
+[Desktop Entry]
+Name=Curser - URL Handler
+Comment=AI IDE (self-hostable, BYO keys)
+GenericName=Text Editor
+Exec=curser --open-url %U
+Icon=curser
+Type=Application
+NoDisplay=true
+StartupNotify=true
+Categories=Utility;TextEditor;Development;IDE;
+MimeType=x-scheme-handler/curser;
+Keywords=curser;
