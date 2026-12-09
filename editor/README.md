@@ -5,15 +5,18 @@ tag (the Code - OSS build, MIT). This directory pins the upstream reference
 and carries the Curser-specific branding and configuration that can't live in
 this repo as a full fork.
 
-## Status: not yet integrated
+## Status: overlay applied to scratch, compile clean
 
-Nothing here is merged into the upstream sources yet. `~/projects/vscode-src`
-(tag `1.149.0`, commit `fd90a6deb021003d28f232fd2199a70348aa3d28`) is the
-scratch tree used to verify that upstream installs (`VSCODE_SKIP_NODE_VERSION_CHECK=1
-pnpm install --frozen-lockfile`) and compiles cleanly (`pnpm run compile`, 0
-errors). No built editor has been launched by this project; no Electron run
-has been performed here. This overlay must be applied in a patch series when
-the editor binding lands.
+The overlay `editor/config/product.json` has been applied to the scratch clone
+`~/projects/vscode-src` (tag `1.149.0`, commit
+`fd90a6deb021003d28f232fd2199a70348aa3d28`). After `VSCODE_SKIP_NODE_VERSION_CHECK=1
+pnpm install --frozen-lockfile`, `pnpm run compile` finished with 0 errors.
+`node out/cli.js --help` prints `Curser 1.149.0` (the NLS messages file
+`out/nls.messages.json` is absent in the raw sources, which `out/cli.js`
+tolerates with a startup warning). No Electron binary run has been performed
+yet. The fork has not been pulled into this repo; the patch series stays
+pending until the editor binding phase, because the overlay here is a minimal
+`product.json` and `curser.desktop` swap, not a source fork.
 
 ## Layout
 
