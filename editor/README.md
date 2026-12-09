@@ -13,8 +13,12 @@ The overlay `editor/config/product.json` has been applied to the scratch clone
 pnpm install --frozen-lockfile`, `pnpm run compile` finished with 0 errors.
 `node out/cli.js --help` prints `Curser 1.149.0` (the NLS messages file
 `out/nls.messages.json` is absent in the raw sources, which `out/cli.js`
-tolerates with a startup warning). No Electron binary run has been performed
-yet. The fork has not been pulled into this repo; the patch series stays
+tolerates with a startup warning). A headless server smoke test also passed:
+`node out/server-main.js --host 127.0.0.1 --port <port> --without-connection-token
+--accept-server-license-terms --telemetry-level off --server-data-dir <tmp>`
+logged `Web UI available at http://127.0.0.1:<port>` and served HTTP 200 on
+`/`. Electron graphical launch has not been performed (no display in this
+environment). The fork has not been pulled into this repo; the patch series stays
 pending until the editor binding phase, because the overlay here is a minimal
 `product.json` and `curser.desktop` swap, not a source fork.
 
