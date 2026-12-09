@@ -1,0 +1,18 @@
+[Desktop Entry]
+Name=Curser
+Comment=Curser - AI IDE (self-hostable, BYO keys)
+GenericName=Text Editor
+Exec=curser %F
+Icon=curser
+Type=Application
+Categories=Development;IDE;TextEditor;
+Keywords=ide;editor;ai;
+MimeType=application/x-code-workspace;text/plain;
+StartupNotify=true
+StartupWMClass=curser
+Actions=new-empty-window;
+
+[Desktop Action new-empty-window]
+Name=New Window
+Exec=curser --new-window %F
+Icon=curser
